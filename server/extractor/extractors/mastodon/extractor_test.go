@@ -4,6 +4,7 @@ package mastodon
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/asciimoo/nogon/config"
@@ -19,6 +20,64 @@ func TestSetConfigRejectsUnknownOptions(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("SetConfig accepted an unknown option")
+	}
+}
+
+func TestSetConfigRejectsInvalidMaxToots(t *testing.T) {
+	for _, value := range []any{-1, 0, 41, 1.5, "2", true} {
+		e := &MastodonExtractor{}
+		if err := e.SetConfig(&sdk.Config{Enable: true, Options: map[string]any{"max_toots": value}}); err == nil {
+			t.Errorf("SetConfig accepted max_toots = %#v", value)
+		}
+	}
+}
+
+func TestExtractLimitsTootsInPageOrder(t *testing.T) {
+	var feed strings.Builder
+	feed.WriteString(`<div class="status"></div>
+		<div class="status"><a class="status__relative-time" href=""></a></div>
+		<div class="detailed-status">
+			<a class="detailed-status__datetime" href="/@alice/0"></a>
+			<div class="status__content">First toot</div>
+		</div>`)
+	for i := 1; i < 100; i++ {
+		fmt.Fprintf(&feed, `<div class="status">
+			<a class="status__relative-time" href="/@alice/%d"></a>
+			<div class="status__content">Another toot</div>
+		</div>`, i)
+	}
+
+	for _, tc := range []struct {
+		name string
+		cfg  *sdk.Config
+		want int
+	}{
+		{"default", nil, 40},
+		{"omitted option", &sdk.Config{Enable: true}, 40},
+		{"lower limit", &sdk.Config{Enable: true, Options: map[string]any{"max_toots": 3}}, 3},
+		{"minimum", &sdk.Config{Enable: true, Options: map[string]any{"max_toots": 1}}, 1},
+		{"maximum", &sdk.Config{Enable: true, Options: map[string]any{"max_toots": 40}}, 40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &MastodonExtractor{}
+			if tc.cfg != nil {
+				if err := e.SetConfig(tc.cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d := &sdk.Document{URL: "https://example.org/public", HTML: feed.String()}
+			if state, err := e.Extract(d).Unpack(); err != nil || state != sdk.ExtractorSuccess {
+				t.Fatalf("Extract returned %v, %v", state, err)
+			}
+			if got := len(d.ExtraDocuments); got != tc.want {
+				t.Fatalf("extracted %d toots, want %d", got, tc.want)
+			}
+			for i, toot := range d.ExtraDocuments {
+				if want := fmt.Sprintf("https://example.org/@alice/%d", i); toot.URL != want {
+					t.Errorf("toot %d URL = %q, want %q", i, toot.URL, want)
+				}
+			}
+		})
 	}
 }
 

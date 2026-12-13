@@ -1443,6 +1443,9 @@ func TestSettingsExtractorDrafts(t *testing.T) {
 	cfg, handler := newConfigurationTestServer(t, "token", "")
 	headers := map[string]string{"Authorization": "Bearer private-token", "Origin": "nogon://", "Content-Type": "application/json"}
 	revision, initial := readConfigurationState(t, handler, headers)
+	if limit := initial["extractors.mastodon.options.max_toots"]; !limit.Editable || limit.Value != float64(40) {
+		t.Fatal("Mastodon toot limit must be editable and default to 40")
+	}
 	if !initial["extractors.markdown.enable"].Editable || !initial["extractors.ytdlp.options.timeout"].Editable || initial["extractors.ytdlp.options.timeout"].Value != float64(15) {
 		t.Fatal("extractor controls do not expose editable defaults")
 	}
@@ -1466,6 +1469,7 @@ func TestSettingsExtractorDrafts(t *testing.T) {
 		}
 	}
 	for _, edit := range []string{
+		`{"path":"extractors.mastodon.options.max_toots","action":"set","value":41}`,
 		`{"path":"extractors.ytdlp.options.binary","action":"set","value":"private-executable"}`,
 		`{"path":"extractors.ytdlp.options.extra_args","action":"set","value":["--exec","private-command"]}`,
 		`{"path":"extractors.ytdlp.options","action":"set","value":{"binary":"private-executable"}}`,
@@ -1495,6 +1499,7 @@ func TestExtractorManagedSettingsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	edits := []config.SettingEdit{
+		{Path: "extractors.mastodon.options.max_toots", Action: "set", Value: json.RawMessage(`10`)},
 		{Path: "extractors.ytdlp.options.fetch_subtitles", Action: "set", Value: json.RawMessage(`true`)},
 		{Path: "extractors.ytdlp.options.extra_domains", Action: "set", Value: json.RawMessage(`[]`)},
 		{Path: "extractors.ytdlp.options.cookies_file", Action: "set", Value: json.RawMessage(`{"action":"replace","value":"private-cookie-file"}`)},
@@ -1519,6 +1524,9 @@ func TestExtractorManagedSettingsRoundTrip(t *testing.T) {
 	reloaded, _, err := config.LoadForInspection(filename, true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if m := reloaded.Extractors["mastodon"]; m == nil || !m.Enabled(true) || m.Options["max_toots"] != 10 {
+		t.Fatal("restart lost the Mastodon toot limit or disabled the extractor")
 	}
 	if reloaded.Extractors["ytdlp"].Enabled(false) || reloaded.Extractors["ytdlp"].Options["cookies_file"] != "private-cookie-file" || reloaded.SemanticSearch.APIKey != "private-api-key" {
 		t.Fatal("restart lost extractor defaults or stored secrets")

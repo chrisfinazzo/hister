@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/asciimoo/nogon/config"
 	"github.com/asciimoo/nogon/server/extractor/sdk"
 	"github.com/asciimoo/nogon/server/extractor/urlutil"
 	"github.com/asciimoo/nogon/server/sanitizer"
@@ -15,8 +16,10 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+const maxToots = 40
+
 type MastodonExtractor struct {
-	sdk.ConfigSupport
+	cfg *sdk.Config
 }
 
 func (e *MastodonExtractor) Name() string {
@@ -29,6 +32,57 @@ func (e *MastodonExtractor) Description() string {
 
 func (e *MastodonExtractor) Capabilities() sdk.Capabilities {
 	return sdk.Capabilities{Extract: true, Preview: true}
+}
+
+func maxTootsSchema() config.SettingSchema {
+	return config.SettingSchema{
+		Unit:        "toots",
+		Type:        "integer",
+		Control:     "number",
+		Collection:  "none",
+		Sensitivity: "none",
+		Min:         new(1),
+		Max:         new(maxToots),
+	}
+}
+
+func (e *MastodonExtractor) OptionMetadata() []sdk.OptionMetadata {
+	return []sdk.OptionMetadata{{
+		Key:         "max_toots",
+		Label:       "Maximum toots per page",
+		Description: "Extract up to this many toots in the order they appear on the page.",
+		Default:     maxToots,
+		Effect:      "runtime",
+		Schema:      maxTootsSchema(),
+	}}
+}
+
+func defaultConfig() *sdk.Config {
+	return &sdk.Config{Enable: true, Options: map[string]any{"max_toots": maxToots}}
+}
+
+func (e *MastodonExtractor) GetConfig() *sdk.Config {
+	if e.cfg == nil {
+		return defaultConfig()
+	}
+	return e.cfg
+}
+
+func (e *MastodonExtractor) SetConfig(c *sdk.Config) error {
+	cfg := defaultConfig()
+	cfg.Enable = c.Enable
+	for key, value := range c.Options {
+		if key != "max_toots" {
+			return fmt.Errorf("unknown option %q", key)
+		}
+		limit, message := maxTootsSchema().ValidateValue(value)
+		if message != "" {
+			return config.FieldError{Path: "extractors.mastodon.options.max_toots", Code: "invalid_value", Message: message}
+		}
+		cfg.Options[key] = limit
+	}
+	e.cfg = cfg
+	return nil
 }
 
 func (e *MastodonExtractor) Match(d *sdk.Document) bool {
@@ -60,18 +114,19 @@ func (e *MastodonExtractor) Extract(d *sdk.Document) sdk.ExtractResult {
 		return sdk.ExtractFallback(nil)
 	}
 
-	statuses.Each(func(_ int, s *goquery.Selection) {
+	remaining := e.GetConfig().Options["max_toots"].(int)
+	for _, s := range statuses.EachIter() {
+		u, exists := s.Find(".status__relative-time, .detailed-status__datetime").First().Attr("href")
+		if !exists || strings.TrimSpace(u) == "" {
+			log.Debug().Msg("Failed to find URL for toot")
+			continue
+		}
 		c := s.Find(".status__content")
 		urlutil.RewriteURLs(c, pu)
-		u, exists := s.Find(".status__relative-time, .detailed-status__datetime").First().Attr("href")
-		if !exists {
-			log.Debug().Msg("Failed to find URL for toot")
-			return
-		}
 		h, err := c.Html()
 		if err != nil {
 			log.Debug().Msg("Failed to extract HTML for toot")
-			return
+			continue
 		}
 		// Keep the supplied permalink: status IDs are local to each instance,
 		// and an account's domain may differ from its server's hostname.
@@ -86,7 +141,11 @@ func (e *MastodonExtractor) Extract(d *sdk.Document) sdk.ExtractResult {
 			},
 		}
 		d.ExtraDocuments = append(d.ExtraDocuments, td)
-	})
+		remaining--
+		if remaining == 0 {
+			break
+		}
+	}
 
 	return sdk.Extracted()
 }

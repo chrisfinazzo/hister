@@ -278,18 +278,22 @@ excluded).
 
 ### `mastodon`
 
-Handles Mastodon instance pages by splitting them into individual toot documents.
-Each toot found on the page is indexed as a separate document with its own URL
-and author, allowing individual posts to appear in search results. The original
-aggregator page is not indexed. Links for remote toots are rewritten to point
-directly to the account's original server instead of the instance displaying
-the federated copy.
+Nogon indexes the first 40 toots on each Mastodon page in page order by default.
+Each toot becomes a separate document with its author and the permalink supplied
+by the page. Nogon skips the feed itself and any toots without a permalink.
 
-Detection is heuristic: the extractor checks for a `"repository":"mastodon/mastodon"`
-marker in the page HTML, or for a `type: toot` metadata flag set by a previous
-pass.
+Set `max_toots` to an integer from 1 through 40 to limit how many toots Nogon
+extracts per page. For example, this setting keeps the first 10 toots.
 
-**Matches:** any Mastodon instance page containing the Mastodon source marker.
+```yaml
+extractors:
+  mastodon:
+    options:
+      max_toots: 10
+```
+
+**Matches:** pages containing the `"repository":"mastodon/mastodon"` marker
+and documents already marked with `type: toot`.
 
 ### `bluesky`
 
