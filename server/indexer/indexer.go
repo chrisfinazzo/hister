@@ -293,10 +293,6 @@ type documentWritePlan struct {
 	needsEmbedding bool
 }
 
-// documentWriteFunc takes ownership of the plan's pending data. Immediate
-// writes release it on return; staged writes keep it until Save or Discard.
-type documentWriteFunc func(*document.Document, documentWritePlan) error
-
 type addOptions struct {
 	rules *config.Rules
 }
@@ -1238,10 +1234,10 @@ func (i *Indexer) AddDocument(d *document.Document) error {
 }
 
 func (i *Indexer) AddDocumentContext(ctx context.Context, d *document.Document, options ...AddOption) error {
-	return i.addDocument(ctx, d, true, newAddOptions(options), i.recordIndexingMetric, i.applyDocumentWrite)
+	return i.addDocument(ctx, d, true, newAddOptions(options), nil)
 }
 
-func (i *Indexer) addDocument(ctx context.Context, d *document.Document, incrementAddCount bool, options addOptions, recordMetric func(string, time.Time), write documentWriteFunc) error {
+func (i *Indexer) addDocument(ctx context.Context, d *document.Document, incrementAddCount bool, options addOptions, batch *MultiBatch) error {
 	start := time.Now()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -1264,34 +1260,56 @@ func (i *Indexer) addDocument(ctx context.Context, d *document.Document, increme
 		return err
 	}
 	if plan != nil {
-		if err := write(d, *plan); err != nil {
-			return err
-		}
-		if recordMetric != nil {
-			recordMetric(d.Type.String(), start)
+		if batch != nil {
+			if err := batch.applyDocumentWrite(d, *plan); err != nil {
+				return err
+			}
+			batch.recordIndexingMetric(d.Type.String(), start)
+		} else {
+			if err := i.applyDocumentWrite(d, *plan); err != nil {
+				return err
+			}
+			i.recordIndexingMetric(d.Type.String(), start)
 		}
 	}
+	if len(d.ExtraDocuments) == 0 {
+		return nil
+	}
+	// A direct submission saves its parent immediately. All descendants
+	// share one batch, including when the caller supplied a batch.
+	if batch != nil {
+		return batch.addExtraDocuments(ctx, d, options, ignoreRules)
+	}
+	batch = newMultiBatch(i)
+	if err := batch.addExtraDocuments(ctx, d, options, ignoreRules); err != nil {
+		batch.Discard()
+		return err
+	}
+	return batch.Save()
+}
+
+func (b *MultiBatch) addExtraDocuments(ctx context.Context, d *document.Document, options addOptions, ignoreRules bool) error {
 	for _, extra := range d.ExtraDocuments {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		// Extractor output can contain URLs from untrusted HTML. Validate each
 		// extra document before processing can read a local file.
-		if err := i.validateFileDocument(extra); err != nil {
+		if err := b.indexer.validateFileDocument(extra); err != nil {
 			log.Warn().Err(err).Str("url", logging.URL(extra.URL)).Msg("failed to index extra document")
 			continue
 		}
 		if ignoreRules {
 			extra.SetIgnoreSkipRules(true)
 		}
-		if err := i.addDocument(ctx, extra, false, options, recordMetric, write); err != nil {
+		if err := b.indexer.addDocument(ctx, extra, false, options, b); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			log.Warn().Err(err).Str("url", logging.URL(extra.URL)).Msg("failed to index extra document")
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 func (i *Indexer) prepareDocumentWrite(ctx context.Context, d *document.Document, incrementAddCount bool) (*documentWritePlan, error) {
@@ -1743,7 +1761,7 @@ func (b *MultiBatch) AddContext(ctx context.Context, d *document.Document, optio
 // addDocumentContext stages a document after its caller has checked its source.
 // Extractor output is still validated separately by addDocument.
 func (b *MultiBatch) addDocumentContext(ctx context.Context, d *document.Document, options ...AddOption) error {
-	return b.indexer.addDocument(ctx, d, b.incrementAddCount, newAddOptions(options), b.recordIndexingMetric, b.applyDocumentWrite)
+	return b.indexer.addDocument(ctx, d, b.incrementAddCount, newAddOptions(options), b)
 }
 
 func (b *MultiBatch) recordIndexingMetric(documentType string, startedAt time.Time) {

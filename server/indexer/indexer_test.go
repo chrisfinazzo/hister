@@ -218,6 +218,45 @@ type bleveIndex interface {
 	bleve.Index
 }
 
+type countingBatchIndex struct {
+	bleveIndex
+	sizes []int
+}
+
+func (i *countingBatchIndex) Batch(batch *bleve.Batch) error {
+	i.sizes = append(i.sizes, batch.Size())
+	return i.bleveIndex.Batch(batch)
+}
+
+func TestAddDocumentBatchesExtraDocuments(t *testing.T) {
+	idx := newTestIndexer(t, testutil.Config(t))
+	defer idx.Close()
+
+	base := idx.getOrCreate(document.UnknownLanguage)
+	counter := &countingBatchIndex{bleveIndex: base}
+	idx.indexesMu.Lock()
+	idx.indexers[base.Name()] = counter
+	idx.indexesMu.Unlock()
+
+	child := func(url string) *document.Document {
+		return &document.Document{URL: "https://example.com/" + url, Text: url, Processed: true, Language: document.UnknownLanguage}
+	}
+	parent, first, second, nested := child("parent"), child("first"), child("second"), child("nested")
+	parent.ExtraDocuments = []*document.Document{first, second}
+	first.ExtraDocuments = []*document.Document{nested}
+	if err := idx.AddDocument(parent); err != nil {
+		t.Fatal(err)
+	}
+	if len(counter.sizes) != 1 || counter.sizes[0] != 3 {
+		t.Fatalf("batch sizes = %v, want [3]", counter.sizes)
+	}
+	for _, doc := range []*document.Document{parent, first, second, nested} {
+		if idx.GetByURLAndUser(doc.URL, 0) == nil {
+			t.Errorf("missing document %s", doc.URL)
+		}
+	}
+}
+
 type delayedBatchIndex struct {
 	bleveIndex
 	delay time.Duration
