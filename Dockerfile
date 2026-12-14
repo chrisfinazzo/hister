@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Build the frontend with only the workspaces required by the embedded app.
-FROM node:26-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS frontend
+FROM node:26-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS frontend
 
 WORKDIR /app
 
