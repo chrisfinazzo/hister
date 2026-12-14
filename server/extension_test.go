@@ -18,7 +18,7 @@ func TestExtensionCSRFAllowsOrionReferer(t *testing.T) {
 	} {
 		for _, auth := range []string{"access token", "bearer token", "session"} {
 			t.Run(referrer+"/"+auth, func(t *testing.T) {
-				req := httptest.NewRequest(http.MethodPost, "/api/add", strings.NewReader(`{"url":"https://example.com/orion","title":"Orion page","text":"A page submitted from Orion."}`))
+				req := testutil.NewRequest(http.MethodPost, "/api/add", strings.NewReader(`{"url":"https://example.com/orion","title":"Orion page","text":"A page submitted from Orion."}`))
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Referer", referrer)
 				switch auth {
@@ -71,7 +71,7 @@ func TestExtensionCSRFRefererRestrictions(t *testing.T) {
 			if path == "" {
 				path = "/api/add"
 			}
-			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+			req := testutil.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Origin", tc.origin)
 			req.Header.Set("Referer", tc.referrer)

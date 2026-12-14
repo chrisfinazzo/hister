@@ -77,10 +77,7 @@ type mcpUntrustedRecord struct {
 }
 
 func validateMCPOrigin(c *webContext) bool {
-	origins := c.Request.Header.Values("Origin")
-	// Native MCP clients need not send an Origin header. Supplied origins use
-	// the same policy as the rest of Nogon, including CLI and loopback aliases.
-	if len(origins) == 0 || (len(origins) == 1 && c.Config.IsSameHost(origins[0])) {
+	if validSearchOrigin(c.Config, c.Request, true) {
 		return true
 	}
 	http.Error(c.Response, "invalid MCP origin", http.StatusForbidden)
@@ -119,9 +116,8 @@ func serveMCP(c *webContext) {
 		MaxRequestBodyBytes: -1,
 		// The SDK's check rejects loopback connections with a non-loopback
 		// Host, which breaks Nogon behind a local reverse proxy.
-		// validateMCPOrigin already blocks DNS rebinding: browsers send
-		// Origin on POST, and it is checked against the configured base URL
-		// rather than the Host header.
+		// Nogon checks browser origins and verifies the destination for
+		// requests without an Origin or a native access token.
 		DisableLocalhostProtection: true,
 	}).ServeHTTP(c.Response, c.Request)
 }

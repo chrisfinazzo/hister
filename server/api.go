@@ -192,8 +192,9 @@ func init() {
 			Path:        "/search",
 			Method:      GET,
 			Public:      true,
+			NoStore:     true,
 			Handler:     serveSearch,
-			Description: "Search endpoint. With a query parameter it returns JSON results directly. Without one it upgrades to a WebSocket connection that accepts repeated JSON Query messages and streams back results.",
+			Description: "Search returns JSON results for a query or upgrades to a WebSocket for repeated queries. Clients without an Origin header must request JSON with format=json or Accept: application/json. Browser origins must match the configured server URL.",
 			Args: []*EndpointArg{
 				{
 					Name:        "q",

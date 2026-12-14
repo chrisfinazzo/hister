@@ -64,12 +64,6 @@ const (
 	webUIImmutableAssetCacheControl = "public, max-age=31536000, immutable"
 )
 
-var ws = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool {
-		return true
-	},
-}
-
 func registerEndpoints(cfg *config.Config, idx *indexer.Indexer, overrides ...config.Override) http.Handler {
 	return newConfigReloader(cfg, overrides).registerEndpoints(idx)
 }
@@ -805,6 +799,10 @@ func serveBasicLogin(c *webContext, stylesheets []string) {
 }
 
 func serveBasicSearch(c *webContext, stylesheets []string) {
+	if !validSearchOrigin(c.Config, c.Request, true) {
+		serve403(c)
+		return
+	}
 	c.Response.Header().Set("Cache-Control", webUIDocumentCacheControl)
 	c.Response.Header().Set("Referrer-Policy", "no-referrer")
 	params := c.Request.URL.Query()
@@ -895,7 +893,12 @@ func serveSearchHTTP(c *webContext, query *indexer.Query) {
 
 // serveSearchWebSocket upgrades the connection and serves searches over WebSocket.
 func serveSearchWebSocket(c *webContext) {
-	conn, err := ws.Upgrade(c.Response, c.Request, nil)
+	upgrader := websocket.Upgrader{
+		CheckOrigin: func(r *http.Request) bool {
+			return validSearchOrigin(c.Config, r, false)
+		},
+	}
+	conn, err := upgrader.Upgrade(c.Response, c.Request, nil)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to upgrade websocket request")
 		return
@@ -958,16 +961,11 @@ func serveSearchWebSocket(c *webContext) {
 }
 
 func serveSearch(c *webContext) {
-	origin := c.Request.Header.Get("Origin")
-	// `?format=json` (or `Accept: application/json`) opts the caller into a
-	// pure JSON response and skips the same-host Origin check, so CLI tools
-	// and ad-hoc HTTP clients can hit the search endpoint without spoofing
-	// a nogon:// or legacy hister:// Origin header.
+	// Native JSON clients may omit Origin. Always validate a supplied origin.
 	jsonFormat := c.Request.URL.Query().Get("format") == "json" ||
 		c.Request.Header.Get("Accept") == "application/json"
-	if !jsonFormat && !c.Config.IsSameHost(origin) {
-		serve500(c)
-		log.Info().Str("Origin", logging.URL(origin)).Msg("Invalid origin")
+	if !validSearchOrigin(c.Config, c.Request, jsonFormat) {
+		serve403(c)
 		return
 	}
 	query, err := parseSearchQueryParams(c.Request)
@@ -1840,6 +1838,10 @@ func serveRulePreview(c *webContext) {
 }
 
 func serveGetFacets(c *webContext) {
+	if !validSearchOrigin(c.Config, c.Request, true) {
+		serve403(c)
+		return
+	}
 	params := c.Request.URL.Query()
 	q := &indexer.Query{
 		Text:       params.Get("q"),
@@ -2162,6 +2164,10 @@ func serveOpensearch(c *webContext) {
 const suggestLimit = 10
 
 func serveSuggest(c *webContext) {
+	if !validSearchOrigin(c.Config, c.Request, true) {
+		serve403(c)
+		return
+	}
 	// Sec-Fetch-Site is set by browsers and forbidden to JS, so a cross-site
 	// fetch() can't spoof it. Browser address-bar flows either omit the header
 	// (Firefox) or send "none" (Chrome); reject anything explicitly cross-site.

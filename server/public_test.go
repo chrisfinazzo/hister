@@ -165,7 +165,7 @@ func TestHomeSearchBeforeJavaScript(t *testing.T) {
 		handler := registerEndpoints(cfg, nil)
 		bookmark := url.Values{"q": {query}, "sort": {"-date"}, "page_key": {"next+page"}}.Encode()
 		for _, path := range []string{"/", "/?" + bookmark, "/history?" + bookmark, "/history?q=!!tides"} {
-			rec := testutil.ServeHTTP(t, handler, http.MethodGet, prefix+path, nil, nil)
+			rec := testutil.ServeHTTP(t, handler, http.MethodGet, cfg.BaseURL(path), nil, nil)
 			root, err := html.ParseWithOptions(rec.Body, html.ParseOptionEnableScripting(false))
 			if err != nil || rec.Code != http.StatusOK {
 				t.Fatalf("GET %s%s: status %d, parse error %v", prefix, path, rec.Code, err)
@@ -248,7 +248,7 @@ func TestBasicSearchLoadsAppStylesheetsWithoutJavaScript(t *testing.T) {
 		handler := registerEndpoints(cfg, idx)
 		stylesheets := func(path string) []string {
 			t.Helper()
-			rec := testutil.ServeHTTP(t, handler, http.MethodGet, prefix+path, nil, nil)
+			rec := testutil.ServeHTTP(t, handler, http.MethodGet, cfg.BaseURL(path), nil, nil)
 			doc, err := goquery.NewDocumentFromReader(rec.Body)
 			if err != nil || rec.Code != http.StatusOK {
 				t.Fatalf("GET %s%s: status %d, parse error %v", prefix, path, rec.Code, err)
@@ -266,7 +266,7 @@ func TestBasicSearchLoadsAppStylesheetsWithoutJavaScript(t *testing.T) {
 			t.Fatalf("basic search stylesheets at %q = %v, want the app stylesheets %v", prefix, got, want)
 		}
 		for _, href := range got {
-			rec := testutil.ServeHTTP(t, handler, http.MethodGet, href, nil, nil)
+			rec := testutil.ServeHTTP(t, handler, http.MethodGet, "http://example.test"+href, nil, nil)
 			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/css") {
 				t.Errorf("GET %s: status %d, Content-Type %q, want CSS", href, rec.Code, rec.Header().Get("Content-Type"))
 			}
@@ -437,7 +437,7 @@ func TestBasicSearchFollowsNextPage(t *testing.T) {
 	headers := map[string]string{"Authorization": "Bearer " + user.Token}
 	target := "/notes/basic?q=" + url.QueryEscape(query) + "&sort=-date"
 	for i, want := range [][]string{append([]string{urls[39]}, urls[:20]...), urls[20:39], nil} {
-		rec := testutil.ServeHTTP(t, handler, http.MethodGet, target, nil, headers)
+		rec := testutil.ServeHTTP(t, handler, http.MethodGet, "http://example.test"+target, nil, headers)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("page %d: status %d, Location %q", i+1, rec.Code, rec.Header().Get("Location"))
 		}
@@ -797,7 +797,7 @@ func TestPublicModeAllowsAuthenticatedProtectedRoutes(t *testing.T) {
 
 func TestTokenLoginSetsHttpOnlySessionCookieAndAuthenticates(t *testing.T) {
 	_, handler := newPublicTokenTestServer(t)
-	loginReq := httptest.NewRequest(http.MethodPost, "/api/token-login", strings.NewReader(`{"token":"secret"}`))
+	loginReq := testutil.NewRequest(http.MethodPost, "/api/token-login", strings.NewReader(`{"token":"secret"}`))
 	loginReq.Header.Set("Content-Type", "application/json")
 	loginReq.Header.Set("Origin", "nogon://")
 	loginRec := httptest.NewRecorder()
@@ -850,7 +850,7 @@ func TestTokenLoginSetsHttpOnlySessionCookieAndAuthenticates(t *testing.T) {
 		t.Fatal("server side session data contains the application access token")
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+	req := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 	req.AddCookie(sessionCookie)
 	rec := httptest.NewRecorder()
 
@@ -860,7 +860,7 @@ func TestTokenLoginSetsHttpOnlySessionCookieAndAuthenticates(t *testing.T) {
 		t.Fatalf("GET /api/profile with session cookie status = %d, want %d", rec.Code, http.StatusOK)
 	}
 
-	configReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	configReq := testutil.NewRequest(http.MethodGet, "/api/config", nil)
 	configReq.AddCookie(sessionCookie)
 	configRec := httptest.NewRecorder()
 	handler.ServeHTTP(configRec, configReq)

@@ -78,7 +78,7 @@ func TestOAuthAdminGroupsSync(t *testing.T) {
 		// Both existing browser sessions and API tokens must use the new role.
 		for _, existing := range cookies {
 			for _, path := range []string{"/nogon/api/users", "/nogon/api/settings"} {
-				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req := testutil.NewRequest(http.MethodGet, path, nil)
 				req.AddCookie(existing)
 				result := httptest.NewRecorder()
 				handler.ServeHTTP(result, req)
@@ -188,7 +188,7 @@ func newOAuthTestServer(t *testing.T) (*config.Config, http.Handler) {
 		"oidc":   {ClientID: "hister", ClientSecret: "secret", AuthURL: "https://provider.example/auth", TokenURL: "https://provider.example/token", UserInfoURL: "https://provider.example/userinfo"},
 		"google": {ClientID: "google-client", ClientSecret: "google-secret"},
 	}
-	if err := cfg.UpdateBaseURL("http://nogon.example/nogon"); err != nil {
+	if err := cfg.UpdateBaseURL(cfg.BaseURL("/nogon")); err != nil {
 		t.Fatal(err)
 	}
 	previousStore := sessionStore
@@ -203,7 +203,7 @@ func startOAuthLogin(t *testing.T, handler http.Handler, cookie *http.Cookie, re
 	if len(returnTo) > 0 {
 		params.Set("return_to", returnTo[0])
 	}
-	req := httptest.NewRequest(http.MethodGet, "/nogon/api/oauth?"+params.Encode(), nil)
+	req := testutil.NewRequest(http.MethodGet, "/nogon/api/oauth?"+params.Encode(), nil)
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -220,7 +220,7 @@ func startOAuthLogin(t *testing.T, handler http.Handler, cookie *http.Cookie, re
 }
 
 func oauthCallback(handler http.Handler, cookie *http.Cookie, query url.Values) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, "/nogon/api/oauth/callback?"+query.Encode(), nil)
+	req := testutil.NewRequest(http.MethodGet, "/nogon/api/oauth/callback?"+query.Encode(), nil)
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -454,7 +454,7 @@ func TestOAuthPKCEFlow(t *testing.T) {
 					t.Fatalf("replayed callback status = %d", got)
 				}
 				profile := func() int {
-					req := httptest.NewRequest(http.MethodGet, "/nogon/api/profile", nil)
+					req := testutil.NewRequest(http.MethodGet, "/nogon/api/profile", nil)
 					req.AddCookie(cookie)
 					rec := httptest.NewRecorder()
 					handler.ServeHTTP(rec, req)
@@ -521,7 +521,7 @@ func TestOAuthCallbackFailures(t *testing.T) {
 				cookie = nil
 				consumed = false
 			case "legacy session", "missing verifier", "empty verifier":
-				req := httptest.NewRequest(http.MethodGet, "/", nil)
+				req := testutil.NewRequest(http.MethodGet, "/", nil)
 				req.AddCookie(cookie)
 				session, err := sessionStore.Get(req, storeName)
 				if err != nil {

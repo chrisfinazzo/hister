@@ -47,7 +47,7 @@ func TestBasicLoginReturnsToPrivateSearch(t *testing.T) {
 			}
 			request := func(method, path string, fields url.Values) *httptest.ResponseRecorder {
 				t.Helper()
-				req := httptest.NewRequest(method, "http://127.0.0.1:4433"+path, strings.NewReader(fields.Encode()))
+				req := testutil.NewRequest(method, "http://127.0.0.1:4433"+path, strings.NewReader(fields.Encode()))
 				if method == http.MethodPost {
 					req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				} else if mode == "user" {
@@ -210,7 +210,7 @@ func TestTokenSessionRotationAndLogoutRevokeSession(t *testing.T) {
 	assertSessionRejected(t, handler, firstCookie)
 	assertSessionAccepted(t, handler, secondCookie)
 
-	logoutReq := httptest.NewRequest(http.MethodPost, "/api/logout", nil)
+	logoutReq := testutil.NewRequest(http.MethodPost, "/api/logout", nil)
 	logoutReq.Header.Set("Origin", "nogon://")
 	logoutReq.AddCookie(secondCookie)
 	logoutRec := httptest.NewRecorder()
@@ -243,7 +243,7 @@ func TestTokenSessionExpirationRefreshesOnValidRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+	req := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -335,7 +335,7 @@ func TestAddWithAccessToken(t *testing.T) {
 		{"cross site fetch", map[string]string{"Sec-Fetch-Site": "cross-site", "Authorization": "Bearer secret"}, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/api/add", strings.NewReader(`{"url":"https://example.com/page","title":"Example","text":"Submitted from curl."}`))
+			req := testutil.NewRequest(http.MethodPost, "/api/add", strings.NewReader(`{"url":"https://example.com/page","title":"Example","text":"Submitted from curl."}`))
 			req.Header.Set("Content-Type", "application/json")
 			for k, v := range tc.headers {
 				req.Header.Set(k, v)
@@ -366,7 +366,7 @@ func TestTokenLoginAcceptsCSRFTokenFromConfigResponse(t *testing.T) {
 	_, handler := newTokenTestServer(t, false)
 	origin := "https://proxy.example"
 
-	missingCSRFReq := httptest.NewRequest(http.MethodPost, "/api/token-login", strings.NewReader(`{"token":"secret"}`))
+	missingCSRFReq := testutil.NewRequest(http.MethodPost, "/api/token-login", strings.NewReader(`{"token":"secret"}`))
 	missingCSRFReq.Header.Set("Content-Type", "application/json")
 	missingCSRFReq.Header.Set("Origin", origin)
 	missingCSRFRec := httptest.NewRecorder()
@@ -375,7 +375,7 @@ func TestTokenLoginAcceptsCSRFTokenFromConfigResponse(t *testing.T) {
 		t.Fatalf("POST /api/token-login without CSRF token status = %d, want %d", missingCSRFRec.Code, http.StatusForbidden)
 	}
 
-	configReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	configReq := testutil.NewRequest(http.MethodGet, "/api/config", nil)
 	configReq.Header.Set("Origin", origin)
 	configRec := httptest.NewRecorder()
 	handler.ServeHTTP(configRec, configReq)
@@ -388,7 +388,7 @@ func TestTokenLoginAcceptsCSRFTokenFromConfigResponse(t *testing.T) {
 	}
 	csrfCookie := responseSessionCookie(t, configRec)
 
-	loginReq := httptest.NewRequest(http.MethodPost, "/api/token-login", strings.NewReader(`{"token":"secret"}`))
+	loginReq := testutil.NewRequest(http.MethodPost, "/api/token-login", strings.NewReader(`{"token":"secret"}`))
 	loginReq.Header.Set("Content-Type", "application/json")
 	loginReq.Header.Set("Origin", origin)
 	loginReq.Header.Set("X-CSRF-Token", csrfToken)
@@ -417,7 +417,7 @@ func TestUserSessionStoresAccountReferenceAndRejectsDeletedUser(t *testing.T) {
 	user := testutil.CreateUser(t, "alice")
 	handler := registerEndpoints(cfg, newServerTestIndexer(t, cfg))
 
-	loginReq := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"username":"alice","password":"password123"}`))
+	loginReq := testutil.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"username":"alice","password":"password123"}`))
 	loginReq.Header.Set("Content-Type", "application/json")
 	loginReq.Header.Set("Origin", "nogon://")
 	loginRec := httptest.NewRecorder()
@@ -441,7 +441,7 @@ func TestUserSessionStoresAccountReferenceAndRejectsDeletedUser(t *testing.T) {
 		t.Fatal("server side session stores the username")
 	}
 
-	profileReq := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+	profileReq := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 	profileReq.AddCookie(cookie)
 	profileRec := httptest.NewRecorder()
 	handler.ServeHTTP(profileRec, profileReq)
@@ -461,7 +461,7 @@ func TestUserSessionStoresAccountReferenceAndRejectsDeletedUser(t *testing.T) {
 	if err := model.DeleteUser(user.Username); err != nil {
 		t.Fatal(err)
 	}
-	deletedReq := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+	deletedReq := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 	deletedReq.AddCookie(cookie)
 	deletedRec := httptest.NewRecorder()
 	handler.ServeHTTP(deletedRec, deletedReq)
@@ -483,7 +483,7 @@ func TestPasswordResetRevokesUserSessions(t *testing.T) {
 	}
 	profile := func(cookie *http.Cookie, want int) {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+		req := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 		req.AddCookie(cookie)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, req)
@@ -498,7 +498,7 @@ func TestPasswordResetRevokesUserSessions(t *testing.T) {
 	profile(second, http.StatusOK)
 
 	// Simulate a request that loaded the session before the password reset.
-	staleRequest := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+	staleRequest := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 	staleRequest.AddCookie(first)
 	staleSession, err := sessionStore.Get(staleRequest, storeName)
 	if err != nil {
@@ -559,7 +559,7 @@ func TestPasswordResetRevokesLegacyUserSession(t *testing.T) {
 			}
 			want = http.StatusForbidden
 		}
-		req := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+		req := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 		req.AddCookie(&http.Cookie{Name: storeName, Value: token})
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, req)
@@ -590,7 +590,7 @@ func TestFailedPasswordResetPreservesSession(t *testing.T) {
 	if _, err := model.AuthenticateUser("alice", "password123"); err != nil {
 		t.Fatalf("failed reset changed the password: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+	req := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 	req.AddCookie(cookie)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, req)
@@ -738,7 +738,7 @@ func TestDeleteUserByIDAPI(t *testing.T) {
 		}
 	}
 	for _, tokenAuth := range []bool{false, true} {
-		req := httptest.NewRequest(http.MethodGet, "/nogon/api/profile", nil)
+		req := testutil.NewRequest(http.MethodGet, "/nogon/api/profile", nil)
 		if tokenAuth {
 			req.Header.Set("Authorization", "Bearer "+alice.Token)
 		} else {
@@ -814,11 +814,11 @@ func TestDeleteUserByIDAPIAuthorization(t *testing.T) {
 	login := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/login", strings.NewReader(`{"username":"admin","password":"password123"}`), map[string]string{"Origin": "nogon://"})
 	cookie := responseSessionCookie(t, login)
 	for _, csrf := range []bool{false, true} {
-		req := httptest.NewRequest(http.MethodDelete, path, nil)
+		req := testutil.NewRequest(http.MethodDelete, path, nil)
 		req.Header.Set("Origin", "https://proxy.example")
 		req.AddCookie(cookie)
 		if csrf {
-			configReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+			configReq := testutil.NewRequest(http.MethodGet, "/api/config", nil)
 			configReq.Header.Set("Origin", "https://proxy.example")
 			configReq.AddCookie(cookie)
 			configRec := httptest.NewRecorder()
@@ -1051,7 +1051,7 @@ func TestUserReadAPIAuthorization(t *testing.T) {
 				t.Errorf("GET %s: status = %d, want %d", path, response.Code, want)
 			}
 		}
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := testutil.NewRequest(http.MethodGet, path, nil)
 		req.AddCookie(cookie)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, req)
@@ -1141,7 +1141,7 @@ func TestUserReadAPIDatabaseErrors(t *testing.T) {
 	}
 	// Call the handlers after authentication to isolate failures during the account lookup.
 	for _, handler := range []endpointHandler{serveUsers, serveUser, serveUserToken} {
-		req := httptest.NewRequest(http.MethodGet, "/api/users/1", nil)
+		req := testutil.NewRequest(http.MethodGet, "/api/users/1", nil)
 		req.SetPathValue("id", "1")
 		response := httptest.NewRecorder()
 		handler(&webContext{Request: req, Response: response, Config: cfg})
@@ -1287,12 +1287,12 @@ func TestCreateUserAPIAuthorization(t *testing.T) {
 	}
 	cookie := responseSessionCookie(t, login)
 	for _, withToken := range []bool{false, true} {
-		req := httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"username":"bob","password":"password123"}`))
+		req := testutil.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"username":"bob","password":"password123"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", "https://proxy.example")
 		req.AddCookie(cookie)
 		if withToken {
-			configReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+			configReq := testutil.NewRequest(http.MethodGet, "/api/config", nil)
 			configReq.Header.Set("Origin", "https://proxy.example")
 			configReq.AddCookie(cookie)
 			configRec := httptest.NewRecorder()
@@ -1334,7 +1334,7 @@ func TestCreateUserAPIBodyLimit(t *testing.T) {
 	_, handler, _, admin := newUserDeletionTestServer(t)
 	for _, knownLength := range []bool{true, false} {
 		// Trailing whitespace must still count toward the limit before an account is created.
-		req := httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"username":"alice","password":"password123"}`+strings.Repeat(" ", int(maxRequestBodyBytes))))
+		req := testutil.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"username":"alice","password":"password123"}`+strings.Repeat(" ", int(maxRequestBodyBytes))))
 		req.Header.Set("X-Access-Token", admin.Token)
 		req.Header.Set("Origin", "nogon://")
 		if !knownLength {
@@ -1366,7 +1366,7 @@ func TestCreateUserAPIDatabaseError(t *testing.T) {
 		if endpoint.Path != "/api/users" || endpoint.Method != POST {
 			continue
 		}
-		req := httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"username":"alice","password":"password123"}`))
+		req := testutil.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"username":"alice","password":"password123"}`))
 		response := httptest.NewRecorder()
 		endpoint.Handler(&webContext{Request: req, Response: response, Config: cfg})
 		var result map[string]string
@@ -1383,7 +1383,7 @@ func TestCreateUserAPIDatabaseError(t *testing.T) {
 
 func tokenLoginCookie(t *testing.T, handler http.Handler, current *http.Cookie) *http.Cookie {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/token-login", strings.NewReader(`{"token":"secret"}`))
+	req := testutil.NewRequest(http.MethodPost, "/api/token-login", strings.NewReader(`{"token":"secret"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "nogon://")
 	if current != nil {
@@ -1414,7 +1414,7 @@ func responseSessionCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.C
 
 func assertSessionAccepted(t *testing.T, handler http.Handler, cookie *http.Cookie) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+	req := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -1425,7 +1425,7 @@ func assertSessionAccepted(t *testing.T, handler http.Handler, cookie *http.Cook
 
 func assertSessionRejected(t *testing.T, handler http.Handler, cookie *http.Cookie) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+	req := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -1477,7 +1477,7 @@ func TestUpdateUserAPI(t *testing.T) {
 			t.Fatalf("token authentication = %d, want %d", profile.Code, want)
 		}
 	}
-	req := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+	req := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -1573,12 +1573,12 @@ func TestUpdateUserAPIAuthorization(t *testing.T) {
 	login := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/login", strings.NewReader(`{"username":"admin","password":"password123"}`), map[string]string{"Origin": "nogon://"})
 	cookie := responseSessionCookie(t, login)
 	for _, csrf := range []bool{false, true} {
-		req := httptest.NewRequest(http.MethodPatch, path, strings.NewReader(body))
+		req := testutil.NewRequest(http.MethodPatch, path, strings.NewReader(body))
 		req.Header.Set("Origin", "https://proxy.example")
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(cookie)
 		if csrf {
-			configReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+			configReq := testutil.NewRequest(http.MethodGet, "/api/config", nil)
 			configReq.Header.Set("Origin", "https://proxy.example")
 			configReq.AddCookie(cookie)
 			configRec := httptest.NewRecorder()
@@ -1632,7 +1632,7 @@ func TestUpdateUserAPIRequestLimits(t *testing.T) {
 		}
 	}
 	for _, knownLength := range []bool{true, false} {
-		req := httptest.NewRequest(http.MethodPatch, path, strings.NewReader(`{"revision":1,"username":"renamed"}`+strings.Repeat(" ", int(maxRequestBodyBytes))))
+		req := testutil.NewRequest(http.MethodPatch, path, strings.NewReader(`{"revision":1,"username":"renamed"}`+strings.Repeat(" ", int(maxRequestBodyBytes))))
 		req.Header.Set("X-Access-Token", admin.Token)
 		req.Header.Set("Origin", "nogon://")
 		if !knownLength {
@@ -1724,7 +1724,7 @@ func TestRotateUserTokenAPI(t *testing.T) {
 			t.Fatalf("token authentication = %d, want %d", profile.Code, want)
 		}
 	}
-	req := httptest.NewRequest(http.MethodGet, "/nogon/api/profile", nil)
+	req := testutil.NewRequest(http.MethodGet, "/nogon/api/profile", nil)
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -1809,12 +1809,12 @@ func TestRotateUserTokenAPIAuthorization(t *testing.T) {
 	login := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/login", strings.NewReader(`{"username":"admin","password":"password123"}`), map[string]string{"Origin": "nogon://"})
 	cookie := responseSessionCookie(t, login)
 	for _, csrf := range []bool{false, true} {
-		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/users/%d/token", alice.ID), strings.NewReader(`{"revision":1}`))
+		req := testutil.NewRequest(http.MethodPost, fmt.Sprintf("/api/users/%d/token", alice.ID), strings.NewReader(`{"revision":1}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", "https://proxy.example")
 		req.AddCookie(cookie)
 		if csrf {
-			configReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+			configReq := testutil.NewRequest(http.MethodGet, "/api/config", nil)
 			configReq.Header.Set("Origin", "https://proxy.example")
 			configReq.AddCookie(cookie)
 			configRec := httptest.NewRecorder()
@@ -1867,7 +1867,7 @@ func TestRotateUserTokenAPIRequestLimits(t *testing.T) {
 		}
 	}
 	for _, knownLength := range []bool{true, false} {
-		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/users/%d/token", admin.ID), strings.NewReader(`{"revision":1}`+strings.Repeat(" ", int(maxRequestBodyBytes))))
+		req := testutil.NewRequest(http.MethodPost, fmt.Sprintf("/api/users/%d/token", admin.ID), strings.NewReader(`{"revision":1}`+strings.Repeat(" ", int(maxRequestBodyBytes))))
 		req.Header.Set("X-Access-Token", admin.Token)
 		req.Header.Set("Origin", "nogon://")
 		if !knownLength {
@@ -1953,13 +1953,13 @@ func TestRotateOwnUserTokenAPI(t *testing.T) {
 			}
 			request := func(method, path, body string, csrf bool) *httptest.ResponseRecorder {
 				t.Helper()
-				req := httptest.NewRequest(method, path, strings.NewReader(body))
+				req := testutil.NewRequest(method, path, strings.NewReader(body))
 				req.Header.Set("Content-Type", "application/json")
 				if sessionAuth {
 					req.AddCookie(cookie)
 					req.Header.Set("Origin", "https://proxy.example")
 					if csrf {
-						configReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+						configReq := testutil.NewRequest(http.MethodGet, "/api/config", nil)
 						configReq.AddCookie(cookie)
 						configReq.Header.Set("Origin", "https://proxy.example")
 						configRec := httptest.NewRecorder()

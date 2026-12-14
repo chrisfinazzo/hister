@@ -1282,7 +1282,7 @@ func TestSettingsLiveSaveKeepsSearchesAvailable(t *testing.T) {
 	}
 	entered, resume := make(chan struct{}), make(chan struct{})
 	held := &heldSearchResponse{httptest.NewRecorder(), sync.OnceFunc(func() { close(entered); <-resume })}
-	first := httptest.NewRequest(http.MethodGet, search, nil)
+	first := testutil.NewRequest(http.MethodGet, search, nil)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -1819,7 +1819,7 @@ func TestSettingsSaveDrainingAndRecovery(t *testing.T) {
 			<-entered
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			request := httptest.NewRequest(http.MethodPost, "/nogon/api/settings/apply", strings.NewReader(fmt.Sprintf(`{"revision":%q,"edits":[{"path":"app.subtitle","action":"set","value":"Saved subtitle"},{"path":"app.disable_previews","action":"set","value":true}]}`, revision))).WithContext(ctx)
+			request := testutil.NewRequest(http.MethodPost, "/nogon/api/settings/apply", strings.NewReader(fmt.Sprintf(`{"revision":%q,"edits":[{"path":"app.subtitle","action":"set","value":"Saved subtitle"},{"path":"app.disable_previews","action":"set","value":true}]}`, revision))).WithContext(ctx)
 			for key, value := range headers {
 				request.Header.Set(key, value)
 			}

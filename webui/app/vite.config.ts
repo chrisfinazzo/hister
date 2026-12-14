@@ -28,10 +28,18 @@ export default defineConfig(({ mode }) => ({
       '/static': 'http://127.0.0.1:4433',
       '/search': {
         target: 'http://127.0.0.1:4433',
+        changeOrigin: true,
         ws: true,
         configure: (proxy) => {
-          proxy.on('proxyReqWs', (proxyReq) => {
-            proxyReq.setHeader('Origin', 'http://127.0.0.1:4433');
+          proxy.on('proxyReqWs', (proxyReq, req) => {
+            const { host, origin } = req.headers;
+            if (
+              host &&
+              /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) &&
+              origin === `http://${host}`
+            ) {
+              proxyReq.setHeader('Origin', 'http://127.0.0.1:4433');
+            }
           });
         },
       },

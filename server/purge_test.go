@@ -247,11 +247,11 @@ func TestPurgeRequiresAdminAndCSRF(t *testing.T) {
 	login := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/login", strings.NewReader(`{"username":"admin","password":"password123"}`), map[string]string{"Origin": "nogon://"})
 	cookie := responseSessionCookie(t, login)
 	for _, csrf := range []bool{false, true} {
-		req := httptest.NewRequest(http.MethodPost, "/api/purge", strings.NewReader(body))
+		req := testutil.NewRequest(http.MethodPost, "/api/purge", strings.NewReader(body))
 		req.Header.Set("Origin", "https://proxy.example")
 		req.AddCookie(cookie)
 		if csrf {
-			configReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+			configReq := testutil.NewRequest(http.MethodGet, "/api/config", nil)
 			configReq.Header.Set("Origin", "https://proxy.example")
 			configReq.AddCookie(cookie)
 			configRec := httptest.NewRecorder()
@@ -284,7 +284,7 @@ func TestPurgeRejectsInvalidRequests(t *testing.T) {
 			t.Fatalf("purge %s status=%d, want 400: %s", body, rec.Code, rec.Body)
 		}
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/purge", strings.NewReader(strings.Repeat(" ", int(maxRequestBodyBytes)+1)+`{}`))
+	req := testutil.NewRequest(http.MethodPost, "/api/purge", strings.NewReader(strings.Repeat(" ", int(maxRequestBodyBytes)+1)+`{}`))
 	req.ContentLength = -1
 	req.Header.Set("Authorization", "Bearer secret")
 	req.Header.Set("Origin", "nogon://")

@@ -45,7 +45,7 @@ func mcpTestHeaders(extra map[string]string) map[string]string {
 }
 
 func newMCPTestRequest(method, target, body string) *http.Request {
-	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req := testutil.NewRequest(method, target, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	return req
@@ -1353,8 +1353,7 @@ func TestMCPOriginValidation(t *testing.T) {
 			for _, tt := range tests {
 				t.Run(auth+"/"+method+"/"+tt.name, func(t *testing.T) {
 					req := newMCPTestRequest(method, "/mcp", `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
-					// Supplied host headers must not establish a trusted origin.
-					req.Host = "untrusted.example"
+					// Forwarding headers must not establish a trusted origin.
 					req.Header.Set("X-Forwarded-Host", "untrusted.example")
 					req.Header.Set("X-Forwarded-Proto", "https")
 					req.Header.Set("Forwarded", `host=untrusted.example;proto=https`)
@@ -1423,7 +1422,7 @@ func TestMCPOriginUsesConfiguredBaseURL(t *testing.T) {
 			}
 			// Ping needs no indexer. Register again to apply the base path.
 			handler := registerEndpoints(cfg, nil)
-			rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/nogon/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`), mcpTestHeaders(map[string]string{"Origin": tt.origin}))
+			rec := testutil.ServeHTTP(t, handler, http.MethodPost, cfg.BaseURL("/mcp"), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`), mcpTestHeaders(map[string]string{"Origin": tt.origin}))
 			want := http.StatusForbidden
 			if tt.allowed {
 				want = http.StatusOK

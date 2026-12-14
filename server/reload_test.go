@@ -435,7 +435,13 @@ func TestSettingsAccessConfirmationRequiresCandidateDestination(t *testing.T) {
 	cfg, handler, headers := newAccessSettingsTestServer(t, "token")
 	pending := activateReviewedSettings(t, cfg, handler, headers, `[{"path":"app.public","action":"set","value":false}]`)
 	body := fmt.Sprintf(`{"revision":%q}`, pending.Revision)
-	for _, destination := range []string{"http://other.example/nogon/api/settings/confirm", "http://127.0.0.1:4433/api/settings/confirm"} {
+	// Even a loopback alias accepted for ordinary requests cannot confirm a change.
+	for _, destination := range []string{
+		"http://other.example/nogon/api/settings/confirm",
+		"http://localhost:4433/nogon/api/settings/confirm",
+		"http://127.0.0.1:8080/nogon/api/settings/confirm",
+		"http://127.0.0.1:4433/api/settings/confirm",
+	} {
 		response := testutil.ServeHTTP(t, handler, http.MethodPost, destination, strings.NewReader(body), headers)
 		if response.Code != http.StatusNotFound && (response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "destination_required")) {
 			t.Fatalf("confirmed through a different destination: %s: %d %s", destination, response.Code, response.Body)
@@ -460,6 +466,7 @@ func TestSettingsAccessConfirmationAcceptsDefaultPort(t *testing.T) {
 	if status := reloadRequest(t, handler, "secret"); status != http.StatusOK {
 		t.Fatalf("setup reload: %d", status)
 	}
+	headers["Host"] = "example.com"
 	pending := activateReviewedSettings(t, cfg, handler, headers, `[{"path":"app.public","action":"set","value":false}]`)
 	body := fmt.Sprintf(`{"revision":%q}`, pending.Revision)
 	headers["Origin"] = "http://example.com"
@@ -1744,7 +1751,7 @@ func TestConfigurationRequestShape(t *testing.T) {
 			}
 			for _, chunked := range []bool{false, true} {
 				body := fmt.Sprintf(`{"revision":%q,"edits":[]}`, revision) + strings.Repeat(" ", int(maxRequestBodyBytes))
-				request := httptest.NewRequest(http.MethodPost, "/nogon/api/settings/"+operation, strings.NewReader(body))
+				request := testutil.NewRequest(http.MethodPost, "/nogon/api/settings/"+operation, strings.NewReader(body))
 				request.Header.Set("Origin", "nogon://")
 				if chunked {
 					request.ContentLength = -1
@@ -2059,7 +2066,7 @@ func TestConfigurationSessionAndCSRF(t *testing.T) {
 						}
 						cookie = responseSessionCookie(t, login)
 					}
-					request := httptest.NewRequest(http.MethodGet, "/nogon/api/config", nil)
+					request := testutil.NewRequest(http.MethodGet, "/nogon/api/config", nil)
 					if cookie != nil {
 						request.AddCookie(cookie)
 					}
@@ -2069,7 +2076,7 @@ func TestConfigurationSessionAndCSRF(t *testing.T) {
 					revision, _ := readConfigurationState(t, handler, map[string]string{"Cookie": cookie.String()})
 					for _, origin := range []string{"", "https://other.example", "moz-extension://extension", "chrome-extension://extension", "safari-web-extension://extension"} {
 						for _, csrf := range []string{"", "wrong", public.Header().Get("X-CSRF-Token")} {
-							request := httptest.NewRequest(http.MethodPost, "/nogon/api/settings/"+operation, strings.NewReader(fmt.Sprintf(`{"revision":%q,"edits":[]}`, revision)))
+							request := testutil.NewRequest(http.MethodPost, "/nogon/api/settings/"+operation, strings.NewReader(fmt.Sprintf(`{"revision":%q,"edits":[]}`, revision)))
 							request.AddCookie(cookie)
 							request.Header.Set("Content-Type", "application/json")
 							request.Header.Set("Origin", origin)
@@ -2483,7 +2490,7 @@ func TestReloadPreservesAuthenticatedSession(t *testing.T) {
 	if status := reloadRequest(t, handler, "secret"); status != http.StatusOK {
 		t.Fatalf("reload: %d", status)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/nogon/api/history", nil)
+	req := testutil.NewRequest(http.MethodGet, "/nogon/api/history", nil)
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)

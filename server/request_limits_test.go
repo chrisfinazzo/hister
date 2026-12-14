@@ -70,7 +70,7 @@ func TestRequestBodyLimits(t *testing.T) {
 	} {
 		for _, chunked := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/chunked=%t", tc.path, chunked), func(t *testing.T) {
-				req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+				req := testutil.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
 				req.Header.Set("Content-Type", tc.contentType)
 				req.Header.Set("Accept", "application/json, text/event-stream")
 				req.Header.Set("Origin", "nogon://")
@@ -106,7 +106,7 @@ func TestRequestBodyLimitDuringCSRFParsing(t *testing.T) {
 			for _, headerToken := range []bool{false, true} {
 				t.Run(fmt.Sprintf("multipart=%t/oversized=%t/header=%t", multipartForm, oversized, headerToken), func(t *testing.T) {
 					configRec := httptest.NewRecorder()
-					handler.ServeHTTP(configRec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+					handler.ServeHTTP(configRec, testutil.NewRequest(http.MethodGet, "/api/config", nil))
 					token := configRec.Header().Get("X-CSRF-Token")
 					if configRec.Code != http.StatusOK || token == "" {
 						t.Fatal("config response did not supply a CSRF token")
@@ -133,7 +133,7 @@ func TestRequestBodyLimitDuringCSRFParsing(t *testing.T) {
 						}
 						body, contentType = buf.String(), writer.FormDataContentType()
 					}
-					req := httptest.NewRequest(http.MethodPost, "/api/add_alias", strings.NewReader(body))
+					req := testutil.NewRequest(http.MethodPost, "/api/add_alias", strings.NewReader(body))
 					req.ContentLength = -1
 					req.Header.Set("Content-Type", contentType)
 					req.Header.Set("Origin", "https://proxy.example")
@@ -167,7 +167,7 @@ func TestRulePreviewBodyLimitBoundary(t *testing.T) {
 	for _, size := range []int{64<<10 + 1, 1 << 20, 1<<20 + 1} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			body := prefix + strings.Repeat("x", size-len(prefix)-2) + `"}`
-			req := httptest.NewRequest(http.MethodPost, "/api/rules/preview", strings.NewReader(body))
+			req := testutil.NewRequest(http.MethodPost, "/api/rules/preview", strings.NewReader(body))
 			req.ContentLength = -1
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Origin", "nogon://")
@@ -191,7 +191,7 @@ func TestMCPBodyLimitBoundary(t *testing.T) {
 	for _, size := range []int{1 << 20, 1<<20 + 1} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			body := prefix + strings.Repeat("x", size-len(prefix)-2) + `"}`
-			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+			req := testutil.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 			req.ContentLength = -1
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Accept", "application/json, text/event-stream")
@@ -225,7 +225,7 @@ func TestDocumentBodyLimitsPreserveConfiguredAllowance(t *testing.T) {
 			{"/api/add_pdf", `{"document":{},"pdf":"invalid base64","padding":"` + padding + `"}`, http.StatusBadRequest},
 		} {
 			t.Run(fmt.Sprintf("%s/%d", tc.path, size), func(t *testing.T) {
-				req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+				req := testutil.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
 				req.ContentLength = -1
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Origin", "nogon://")

@@ -34,7 +34,7 @@ func newProxyAuthTestServer(t *testing.T, headerName string) (*http.ServeMux, ui
 
 func serveProxyAuthProfile(t *testing.T, handler http.Handler, headers map[string]string) (int, map[string]any) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
+	req := testutil.NewRequest(http.MethodGet, "/api/profile", nil)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}

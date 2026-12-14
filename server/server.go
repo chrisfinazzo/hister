@@ -184,7 +184,12 @@ func createHandler(cfg *config.Config, idx *indexer.Indexer, h func(*webContext)
 			configRevision: revision,
 			releaseConfig:  release,
 		}
-		if requestConfig.App.UserHandling {
+		if !trustedDestination(requestConfig, r) {
+			if !nativeTokenRequest(c) || !authenticateAccessToken(c) {
+				serve403(c)
+				return
+			}
+		} else if requestConfig.App.UserHandling {
 			populateUserContext(c)
 		} else if requestConfig.App.AccessToken != "" {
 			populateTokenContext(c)
@@ -212,9 +217,7 @@ func requestAccessToken(c *webContext) string {
 }
 
 func populateTokenContext(c *webContext) {
-	if tok := requestAccessToken(c); tok != "" && tok == c.Config.App.AccessToken {
-		c.Authenticated = true
-		c.settingsActor = configurationTokenActor(nil, tok)
+	if authenticateAccessToken(c) {
 		return
 	}
 	session, err := sessionStore.Get(c.Request, storeName)
@@ -228,9 +231,7 @@ func populateTokenContext(c *webContext) {
 
 func withTokenAuth(handler endpointHandler) endpointHandler {
 	return func(c *webContext) {
-		if tok := requestAccessToken(c); tok != "" && tok == c.Config.App.AccessToken {
-			c.Authenticated = true
-			c.settingsActor = configurationTokenActor(nil, tok)
+		if authenticateAccessToken(c) {
 			handler(c)
 			return
 		}
@@ -293,19 +294,33 @@ func populateUserContext(c *webContext) {
 			return
 		}
 	}
+	authenticateAccessToken(c)
+}
+
+func authenticateAccessToken(c *webContext) bool {
 	tok := requestAccessToken(c)
-	if tok != "" {
-		if u, err := model.GetUserByToken(tok); err == nil {
-			c.UserID = u.ID
-			c.Username = u.Username
-			c.IsAdmin = u.IsAdmin
-			c.settingsActor = configurationTokenActor(u, tok)
-			c.Authenticated = true
-			if rules, err := u.ParseRules(); err == nil {
-				c.userRules = rules
-			}
-		}
+	if tok == "" {
+		return false
 	}
+	var user *model.User
+	if c.Config.App.UserHandling {
+		var err error
+		user, err = model.GetUserByToken(tok)
+		if err != nil {
+			return false
+		}
+		c.UserID = user.ID
+		c.Username = user.Username
+		c.IsAdmin = user.IsAdmin
+		if rules, err := user.ParseRules(); err == nil {
+			c.userRules = rules
+		}
+	} else if tok != c.Config.App.AccessToken {
+		return false
+	}
+	c.settingsActor = configurationTokenActor(user, tok)
+	c.Authenticated = true
+	return true
 }
 
 func withUserAuth(handler endpointHandler) endpointHandler {
@@ -396,21 +411,24 @@ func submittedDocumentUserID(c *webContext) uint {
 	return targetUserID(c)
 }
 
-// A token must have authenticated the request itself. Cookie and browser
-// headers keep the request on the existing session and origin checks.
+// Check Origin separately because the CLI sends its own origin. Node fetch
+// sends Sec-Fetch-Mode even when running outside a browser.
+func hasBrowserContext(h http.Header) bool {
+	return len(h.Values("Cookie")) != 0 ||
+		len(h.Values("Referer")) != 0 ||
+		len(h.Values("Sec-Fetch-Site")) != 0
+}
+
+// A token must have authenticated the request itself.
 func (c *webContext) isTokenOnlyRequest() bool {
 	h := c.Request.Header
-	return c.settingsActor.token != [32]byte{} &&
-		len(h.Values("Cookie")) == 0 &&
-		len(h.Values("Origin")) == 0 &&
-		len(h.Values("Referer")) == 0 &&
-		len(h.Values("Sec-Fetch-Site")) == 0
+	return c.settingsActor.token != [32]byte{} && len(h.Values("Origin")) == 0 && !hasBrowserContext(h)
 }
 
 func withCSRF(handler endpointHandler) endpointHandler {
 	return func(c *webContext) {
 		// Allow requests coming from the command line
-		if origin := c.Request.Header.Get("Origin"); origin == "nogon://" || origin == "hister://" {
+		if cliOrigin(c.Request.Header.Get("Origin")) {
 			handler(c)
 			return
 		}

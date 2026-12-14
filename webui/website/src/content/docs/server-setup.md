@@ -14,6 +14,10 @@ There are three options:
 
 The first one is covered by the basic setup (just run `nogon listen`), but the other two require some more consideration, and modifying the Nogon server's config.
 
+Set `server.base_url` to the URL people use in their browsers. Browser searches that send an `Origin` must match its scheme, hostname and port. WebSocket connections require a trusted origin. A local installation accepts both `localhost` and `127.0.0.1` when either is configured.
+
+Browsers can omit `Origin` on ordinary requests. In that case Nogon checks the hostname in `Host`, allowing a different port for container mappings. Native HTTP clients such as the CLI and MCP can use a different hostname with a valid access token. Health checks can use `/health` directly. Enable authentication if untrusted clients can reach the server over the network.
+
 ## Local Network
 
 The [`server` configuration] needs to be edited to tell the Nogon server to allow talking with other machines on the local network (usually, this means "connected to your router").
@@ -44,7 +48,7 @@ For example, for the IP `192.168.42.69`:
 base_url: http://192.168.42.69:4433
 ```
 
-It is also possible to access the Web interface using the computer's hostname even if it has a static IP, which may be easier to remember; but placing the IP in the config should remain more reliable.
+To use the computer's hostname in your browser, set that name in `base_url`.
 
 </details>
 <details><summary>Hostname</summary>
@@ -82,6 +86,8 @@ This is not something you want circulating unencrypted on the public Internet; t
 
 Nogon's server does not support HTTPS itself, which is solved by using a [reverse proxy].
 In particular, some, like [Caddy] or [Traefik], have built-in support for automatically requesting the required [TLS certificate].
+
+Pass the browser's `Origin` through unchanged and preserve the original `Host` header. If the proxy replaces `Host` with an internal name, browser requests that omit `Origin` can receive HTTP 403.
 
 > **Security warning:** The HTTPS proxy examples below do not authenticate users. Leave `server.proxy_auth_header` disabled unless you also configure a trusted authentication proxy to verify users and replace client supplied identity headers, and prevent untrusted clients from reaching Nogon directly. Otherwise, clients can impersonate any Nogon user, including administrators. See [Reverse Proxy Authentication](/docs/configuration#reverse-proxy-authentication) before enabling this feature.
 
@@ -164,9 +170,7 @@ server {
 		# More secure and performant than the default.
 		proxy_http_version 1.1;
 
-		# Uncomment this if you know what you're doing.
-		# add_header Access-Control-Allow-Origin *;
-		proxy_set_header        Host              $host;
+		proxy_set_header        Host              $http_host;
 		proxy_set_header        X-Real-IP         $remote_addr;
 		proxy_set_header        X-Forwarded-For   $proxy_add_x_forwarded_for;
 		proxy_set_header        X-Forwarded-Proto $scheme;
@@ -263,7 +267,7 @@ nogon.example.com {
 To check the socket directly:
 
 ```bash
-curl --unix-socket /run/nogon/nogon.sock http://localhost/api/config
+curl --unix-socket /run/nogon/nogon.sock http://nogon.example.com/api/config
 ```
 
 Nogon removes its socket when it shuts down on `SIGINT` or `SIGTERM`. It refuses to replace an existing file or socket. After an unclean shutdown, remove a leftover socket only after confirming that no running process uses it.
