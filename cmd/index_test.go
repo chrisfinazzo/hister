@@ -19,11 +19,85 @@ import (
 	"github.com/asciimoo/nogon/server/crawler"
 	"github.com/asciimoo/nogon/server/document"
 	"github.com/asciimoo/nogon/server/extractor"
+	"github.com/asciimoo/nogon/server/indexer"
 	"github.com/asciimoo/nogon/server/model"
 	"github.com/asciimoo/nogon/server/testutil"
 
 	"github.com/spf13/cobra"
 )
+
+func TestIndexFeedStoresChildDocuments(t *testing.T) {
+	oldCfg, oldDB, oldUserAgent := cfg, model.DB, UserAgent
+	t.Cleanup(func() { cfg, model.DB, UserAgent = oldCfg, oldDB, oldUserAgent })
+	cfg = testutil.InitModel(t)
+	cfg.Crawler.Backend = "http"
+	cfg.Crawler.Delay = 0
+	cfg.Indexer.DetectLanguages = false
+	idx, err := indexer.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/single", "/recursive":
+			w.Header().Set("Content-Type", "text/html")
+			if _, err := fmt.Fprintf(w, `<meta content='{"repository":"mastodon/mastodon"}'>
+				<div class="status"><a class="status__relative-time" href="%[1]s/1"></a><div class="status__content">First toot</div></div>
+				<div class="status"><a class="status__relative-time" href="%[1]s/2"></a><div class="status__content">Second toot</div></div>`, r.URL.Path); err != nil {
+				t.Error(err)
+			}
+		case "/api/add":
+			if got := r.Header.Get("X-Nogon-Target-User-ID"); got != "7" {
+				t.Errorf("target user = %q, want 7", got)
+			}
+			var doc document.Document
+			if err := json.NewDecoder(r.Body).Decode(&doc); err != nil {
+				t.Error(err)
+				http.Error(w, "bad document", http.StatusBadRequest)
+				return
+			}
+			doc.UserID = 7
+			if err := idx.AddContext(r.Context(), &doc); err != nil {
+				t.Error(err)
+				http.Error(w, "index failed", http.StatusInternalServerError)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	if err := cfg.UpdateBaseURL(server.URL); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mode := range []string{"single", "recursive"} {
+		t.Run(mode, func(t *testing.T) {
+			feed := server.URL + "/" + mode
+			args := []string{"--force", "--no-robots", "--label=reading", "--user-id=7"}
+			if mode == "recursive" {
+				// Only fetch the feed so following links cannot mask missing children.
+				args = append(args, "--recursive", "--allowed-pattern=/recursive$")
+			}
+			cmd := newIndexTestCommand()
+			cmd.SetArgs(append(args, feed))
+			if err := cmd.ExecuteContext(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if idx.GetByURLAndUser(feed, 7) != nil {
+				t.Error("feed was indexed")
+			}
+			for i, text := range []string{"First toot", "Second toot"} {
+				url := fmt.Sprintf("%s/%d", feed, i+1)
+				child := idx.GetByURLAndUser(url, 7)
+				if child == nil || child.UserID != 7 || child.Text != text || child.Label != "reading" || child.AddCount != 1 {
+					t.Errorf("unexpected child at %s: %+v", url, child)
+				}
+			}
+		})
+	}
+}
 
 func TestPersistentIndexWaitsForSubmission(t *testing.T) {
 	oldCfg, oldDB := cfg, model.DB

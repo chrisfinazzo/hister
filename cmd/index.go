@@ -428,7 +428,7 @@ func indexURL(ctx context.Context, cr crawler.Crawler, u string, label string, c
 	if err := d.ProcessContext(ctx, nil, extractor.ExtractContext); err != nil {
 		return fmt.Errorf("failed to process document: %w", err)
 	}
-	if d.Favicon == "" {
+	if !d.SkipIndexing && d.Favicon == "" {
 		if err := d.DownloadFavicon(UserAgent); err != nil {
 			log.Debug().Err(err).Str("URL", logging.URL(d.URL)).Msg("failed to download favicon")
 		}
@@ -450,7 +450,7 @@ func crawlAndIndex(ctx context.Context, startURL string, cr *crawler.PersistentC
 			failed++
 			return err
 		}
-		if doc.Favicon == "" {
+		if !doc.SkipIndexing && doc.Favicon == "" {
 			if err := doc.DownloadFavicon(UserAgent); err != nil {
 				log.Debug().Err(err).Str("url", logging.URL(doc.URL)).Msg("failed to download favicon")
 			}

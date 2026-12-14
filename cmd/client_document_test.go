@@ -10,6 +10,27 @@ import (
 	"github.com/asciimoo/nogon/server/document"
 )
 
+func TestClientDocumentWebProcessing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		doc  document.Document
+		want bool
+	}{
+		{"ordinary page", document.Document{Processed: true}, true},
+		{"empty feed", document.Document{Processed: true, SkipIndexing: true}, false},
+		{"page with children", document.Document{Processed: true, ExtraDocuments: []*document.Document{{URL: "https://example.org/post"}}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := clientDocument(&tc.doc).Processed; got != tc.want {
+				t.Errorf("submitted Processed = %t, want %t", got, tc.want)
+			}
+			if !tc.doc.Processed {
+				t.Error("submission changed the local document")
+			}
+		})
+	}
+}
+
 func TestClientDocumentPreservesExportedLanguageOverride(t *testing.T) {
 	const exported = `{"url":"https://example.com/pinned","language":"en","language_override":"en"}`
 	var decoded client.Document

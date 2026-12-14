@@ -1302,6 +1302,9 @@ func (b *MultiBatch) addExtraDocuments(ctx context.Context, d *document.Document
 		if ignoreRules {
 			extra.SetIgnoreSkipRules(true)
 		}
+		if d.SkipIndexing && extra.Label == "" {
+			extra.Label = d.Label
+		}
 		if err := b.indexer.addDocument(ctx, extra, false, options, b); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
