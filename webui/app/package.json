@@ -12,28 +12,28 @@
     "serve": "sh ../dev-serve.sh"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@sveltejs/adapter-static": "^4.0.1",
-    "@sveltejs/kit": "^3.4.1",
+    "@sveltejs/kit": "^3.5.2",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
-    "bits-ui": "^2.22.0",
+    "bits-ui": "^2.24.0",
     "svelte": "^5.60.2",
     "tailwindcss": "^4.2.1",
     "typescript": "^6.0.3",
-    "vite": "^8.4.1"
+    "vite": "^8.4.2"
   },
   "dependencies": {
-    "@fontsource/fira-code": "^5.3.0",
-    "@fontsource/inter": "^5.3.0",
-    "@fontsource/outfit": "^5.3.0",
-    "@fontsource/space-grotesk": "^5.3.0",
+    "@fontsource/fira-code": "^5.3.1",
+    "@fontsource/inter": "^5.3.1",
+    "@fontsource/outfit": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
     "@nogon/components": "^1.0.0",
-    "@lucide/svelte": "^1.87.0",
+    "@lucide/svelte": "^1.90.0",
     "@tailwindcss/typography": "^0.5.20",
-    "animejs": "^5.0.0",
+    "animejs": "^5.0.1",
     "mode-watcher": "^1.1.0",
-    "shiki": "^4.6.0"
+    "shiki": "^4.6.1"
   },
   "imports": {
     "#lib/*": "./src/lib/*"

@@ -16,8 +16,8 @@
     "webui/ext"
   ],
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "fallow": "^3.53.0",
+    "@types/node": "^26.6.12",
+    "fallow": "^3.56.0",
     "prettier": "^3.10.2",
     "prettier-plugin-svelte": "^4.2.0",
     "prettier-plugin-tailwindcss": "^0.8.1"
