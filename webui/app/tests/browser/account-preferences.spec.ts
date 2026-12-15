@@ -2023,6 +2023,25 @@ test('visitors and shared credentials use browser storage without account reques
   expect(requests).toEqual([]);
 });
 
+test('the theme picker fits the Appearance card on narrow screens', async ({ page }) => {
+  await mockAPI(page);
+  await page.goto('/preferences');
+  const appearance = page.getByRole('region', { name: 'Appearance' });
+  const theme = appearance.getByRole('combobox', { name: 'Theme', exact: true });
+  const hint = 'Using instance default (Use device theme)';
+  await expect(theme).toHaveAccessibleDescription(hint);
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [375, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expect(appearance).toHaveJSProperty(
+      'scrollWidth',
+      await appearance.evaluate((card) => card.clientWidth),
+    );
+    await expect(theme).toBeInViewport({ ratio: 1 });
+    await expect(appearance.getByText(hint)).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('the header and My preferences distinguish the device theme from the instance default', async ({
   page,
 }) => {
@@ -2032,7 +2051,7 @@ test('the header and My preferences distinguish the device theme from the instan
   const theme = page.getByRole('combobox', { name: 'Theme', exact: true });
   const menu = page.getByRole('button', { name: 'Open navigation menu' });
   await expect(theme).toHaveValue('');
-  await expect(theme.locator('option:checked')).toHaveText('Use instance default (Dark)');
+  await expect(theme.locator('option:checked')).toHaveText('Use instance default');
   await expect(theme).toHaveAccessibleDescription('Using instance default (Dark)');
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
   await menu.click();

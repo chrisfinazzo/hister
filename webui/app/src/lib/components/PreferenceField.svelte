@@ -60,6 +60,7 @@
     ? 'flex cursor-pointer items-center gap-1.5 whitespace-nowrap'
     : 'font-inter text-text-brand-secondary flex min-h-8 cursor-pointer items-center gap-2 text-xs'}
   class:flex-col={field.kind === 'number'}
+  class:flex-wrap={field.kind === 'choice'}
 >
   {#if field.kind === 'boolean'}
     <input
@@ -104,7 +105,7 @@
   {:else if field.kind === 'choice'}
     {field.label}
     <select
-      class="border-brutal-border bg-card-surface text-text-brand rounded-sm border px-2 py-1.5 text-sm"
+      class="border-brutal-border bg-card-surface text-text-brand w-full rounded-sm border px-2 py-1.5 text-sm sm:w-auto"
       value={preference.overridden ? preference.value : ''}
       aria-invalid={preference.saveStatus === 'rejected'}
       aria-describedby={describedBy}
@@ -112,14 +113,19 @@
       onchange={(event) => preferences.select(preferenceKey, event.currentTarget.value)}
       onkeydown={keepControlKeys}
     >
-      <option value="">Use instance default ({defaultLabel})</option>
+      <option value="">Use instance default</option>
       {#each field.options as option (option.value)}
         <option value={option.value}>{option.label}</option>
       {/each}
     </select>
   {/if}
 </label>
-<p id={sourceId} class="font-inter text-text-brand-muted text-xs" class:sr-only={compact}>
+<p
+  id={sourceId}
+  class="font-inter text-text-brand-muted text-xs"
+  class:text-balance={field.kind === 'choice'}
+  class:sr-only={compact}
+>
   {preference.overridden ? 'Your choice. Instance default' : 'Using instance default'} ({defaultLabel})
   {#if 'description' in field}{field.description}{/if}
 </p>
