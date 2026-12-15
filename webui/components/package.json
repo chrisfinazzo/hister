@@ -9,8 +9,8 @@
     "./colors.css": "./src/colors.css"
   },
   "devDependencies": {
-    "@lucide/svelte": "^1.87.0",
-    "bits-ui": "^2.22.0",
+    "@lucide/svelte": "^1.90.0",
+    "bits-ui": "^2.24.0",
     "clsx": "^2.1.1",
     "mode-watcher": "^1.1.0",
     "svelte": "^5.60.2",
