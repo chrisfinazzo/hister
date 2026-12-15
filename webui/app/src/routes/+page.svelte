@@ -2852,8 +2852,10 @@
             {#if !pinned && config.historyEnabled}
               <a
                 href={resolve('/history')}
-                class="text-nogon-indigo text-sm font-medium hover:underline">View history</a
+                class="text-nogon-indigo text-sm font-medium hover:underline"
               >
+                View history
+              </a>
             {/if}
           </div>
           <div class="flex flex-wrap items-center gap-2">
