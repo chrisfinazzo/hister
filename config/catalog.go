@@ -141,6 +141,29 @@ func RegisterExtractorSettings(fields []FieldMetadata) {
 
 var extractorSettings = make(map[string]FieldMetadata)
 
+// ChangedSettingPaths compares the configured values and their sources before
+// redaction. Secret references are specific to the active revision.
+func (c *Config) ChangedSettingPaths(next *Config, fields []FieldMetadata) []string {
+	changed := []string{}
+	for _, field := range fields {
+		path := field.Path
+		source := c.fieldSource(path)
+		if source == next.fieldSource(path) {
+			before, after := settingValue(c, path), settingValue(next, path)
+			// Adding an optional section can materialize zero values for
+			// siblings that still inherit their defaults, such as extractor switches.
+			if source.Kind == "default" && (before == nil || after == nil) {
+				continue
+			}
+			if reflect.DeepEqual(before, after) {
+				continue
+			}
+		}
+		changed = append(changed, path)
+	}
+	return changed
+}
+
 // FieldStates contains only described values and safe displays of secrets.
 // It does not expose the main configuration or managed selections wholesale.
 func (c *Config) FieldStates(fields ...FieldMetadata) []FieldState {

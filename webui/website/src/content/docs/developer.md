@@ -163,6 +163,10 @@ permission or replace field validation.
 ### Configuration editing API
 
 `GET /api/settings` returns redacted field state and an opaque revision.
+When `pending.status` is `changed`, use `pending.changed_paths` to identify changes
+in values or sources. The server compares settings before redaction, so a credential
+rotation appears even when both values are hidden. A comment alone leaves the list empty.
+Use the full `pending.values` snapshot to evaluate which controls become available.
 Field metadata includes a top level `category` and an optional display `group`.
 The backend catalog defines groups and field order; clients preserve that order
 when grouping fields within each category.

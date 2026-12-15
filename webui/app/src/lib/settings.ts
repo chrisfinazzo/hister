@@ -182,6 +182,7 @@ export interface SettingsState {
   pending_access?: PendingAccess | null;
   pending?: {
     status: 'changed' | 'invalid' | 'unreadable';
+    changed_paths?: string[];
     values?: SettingValue[];
   } | null;
 }

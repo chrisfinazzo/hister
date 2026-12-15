@@ -247,11 +247,13 @@ func newConfigReloader(cfg *config.Config, overrides []config.Override) *configR
 }
 
 type pendingConfiguration struct {
-	Status string              `json:"status"`
-	Values []config.FieldState `json:"values,omitempty"`
+	Status       string              `json:"status"`
+	ChangedPaths []string            `json:"changed_paths,omitzero"`
+	Values       []config.FieldState `json:"values,omitempty"`
 }
 
 func serveSettings(c *webContext) {
+	fields := configurationCatalog(c.Config)
 	var pending *pendingConfiguration
 	var pendingAccess *pendingAccessStatus
 	if lease, ok := c.Request.Context().Value(runtimeRequestKey{}).(*runtimeRequest); ok {
@@ -270,7 +272,11 @@ func serveSettings(c *webContext) {
 		if len(extractor.ValidateConfiguration(next.Extractors)) > 0 {
 			pending = &pendingConfiguration{Status: "invalid"}
 		} else {
-			pending = &pendingConfiguration{Status: "changed", Values: configurationStates(next, "")}
+			pending = &pendingConfiguration{
+				Status:       "changed",
+				ChangedPaths: c.Config.ChangedSettingPaths(next, fields),
+				Values:       configurationStates(next, ""),
+			}
 		}
 	}
 	if pendingAccess != nil && c.Config.SourcesUnchanged(c.reloader.overrides...) {
@@ -279,7 +285,7 @@ func serveSettings(c *webContext) {
 	}
 	c.JSON(map[string]any{
 		"revision":       c.configRevision,
-		"fields":         configurationCatalog(c.Config),
+		"fields":         fields,
 		"values":         configurationStates(c.Config, c.configRevision),
 		"pending":        pending,
 		"pending_access": pendingAccess,

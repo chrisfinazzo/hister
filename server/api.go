@@ -134,7 +134,7 @@ func init() {
 			AdminOnly:   true,
 			NoStore:     true,
 			Handler:     serveSettings,
-			Description: "Read configuration field descriptions, redacted active values, sources, editability, and an opaque revision. Includes pending disk changes and pending_access with an unconfirmed operation's revision, deadline, destination, and authentication requirements. Never returns the private confirmation token. Requires administrative access.",
+			Description: "Read configuration field descriptions, redacted active values, sources, editability, and an opaque revision. For valid pending disk changes, pending.changed_paths lists settings whose value or source changed before redaction. Includes pending_access with an unconfirmed operation's revision, deadline, destination, and authentication requirements. Never returns the private confirmation token. Requires administrative access.",
 		},
 		{
 			Name:         "ValidateSettings",

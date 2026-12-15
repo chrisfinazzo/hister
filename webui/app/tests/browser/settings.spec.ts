@@ -2120,6 +2120,35 @@ test('only semantic settings changed on disk appear in the pending preview', asy
   ).toHaveCount(0);
 });
 
+test('the pending preview shows a rotated file credential and skips unchanged stored headers', async ({
+  page,
+}) => {
+  const state = await extractionSettingsAPI(page);
+  const values = new Map(state.values.map((entry) => [entry.path, entry]));
+  values.get('semantic_search.enable')!.value = true;
+  const key = values.get('semantic_search.api_key')!;
+  key.source = { kind: 'file', name: 'config.yml', locked: true, web_selected: false };
+  key.editable = false;
+  delete key.value;
+  const headers = values.get('semantic_search.headers')!;
+  headers.source = { kind: 'web', locked: false, web_selected: true };
+
+  // Both API keys are hidden. Only the active headers carry a reference for editing.
+  const pending = structuredClone(state.values);
+  pending.find((entry) => entry.path === headers.path)!.value = { 'x-token': { action: 'keep' } };
+  state.pending = { status: 'changed', values: pending, changed_paths: [key.path] };
+  await page.goto('/settings?tab=semantic_search');
+  await expect(
+    page.getByRole('heading', { name: 'Configuration changes not applied' }),
+  ).toBeVisible();
+  await expect(page.getByRole('region', { name: /^Pending / })).toHaveAccessibleName(
+    'Pending Embedding API key',
+  );
+  await expect(page.getByRole('region', { name: 'Pending Embedding API key' })).toContainText(
+    'Value stored (hidden)',
+  );
+});
+
 test('extractor and semantic controls share one draft with secrets and reindex guidance', async ({
   page,
 }) => {

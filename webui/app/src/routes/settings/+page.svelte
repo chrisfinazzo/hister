@@ -121,10 +121,13 @@
   const pendingChanges = $derived.by(() => {
     if (!pendingValues.size) return pendingValues;
     const active = resolveSettingsDraft(settings?.fields ?? [], values, {});
+    // Older servers omit changed_paths. Only the server can compare hidden values.
+    const paths = settings?.pending?.changed_paths;
+    const changed = paths && new Set(paths);
     return new Map(
       [...pendingValues].filter(
         ([path, pending]) =>
-          !sameSetting(values.get(path), pending) ||
+          (changed ? changed.has(path) : !sameSetting(values.get(path), pending)) ||
           active.unavailable.has(path) !== pendingSettings.unavailable.has(path),
       ),
     );

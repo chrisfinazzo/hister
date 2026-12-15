@@ -1767,7 +1767,7 @@ func TestConfigurationRequestShape(t *testing.T) {
 }
 
 func TestConfigurationPendingSources(t *testing.T) {
-	cfg, handler := newConfigurationTestServer(t, "token", "")
+	cfg, handler := newConfigurationTestServer(t, "token", "crawler:\n  headers:\n    X-Key: private-header\n")
 	headers := map[string]string{"Authorization": "Bearer private-token"}
 	revision, _ := readConfigurationState(t, handler, headers)
 	read := func() (*config.FieldState, string) {
@@ -1777,15 +1777,21 @@ func TestConfigurationPendingSources(t *testing.T) {
 			Revision string
 			Values   []config.FieldState
 			Pending  *struct {
-				Status string
-				Values []config.FieldState
+				Status       string
+				Values       []config.FieldState
+				ChangedPaths []string `json:"changed_paths"`
 			}
 		}
 		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &state) != nil {
 			t.Fatalf("read settings: %d %s", response.Code, response.Body)
 		}
-		if response.Header().Get("Cache-Control") != "no-store" || strings.Contains(response.Body.String(), "private-token") || strings.Contains(response.Body.String(), "future-token") {
-			t.Fatal("pending settings are cacheable or expose a token")
+		if response.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("pending settings are cacheable")
+		}
+		for _, secret := range []string{"private-token", "future-token", "private-header", "future-header"} {
+			if strings.Contains(response.Body.String(), secret) {
+				t.Fatal("pending settings exposed a credential")
+			}
 		}
 		if state.Revision != revision {
 			t.Fatal("reading pending settings changed the active revision")
@@ -1797,6 +1803,9 @@ func TestConfigurationPendingSources(t *testing.T) {
 		}
 		if state.Pending == nil {
 			return nil, ""
+		}
+		if !reflect.DeepEqual(state.Pending.ChangedPaths, []string{"app.title", "app.access_token", "crawler.headers"}) {
+			t.Errorf("pending settings did not identify the title and both rotated credentials: %v", state.Pending.ChangedPaths)
 		}
 		for _, field := range state.Pending.Values {
 			if field.Path == "app.title" {
@@ -1815,6 +1824,7 @@ func TestConfigurationPendingSources(t *testing.T) {
 	}
 	updated := strings.Replace(string(raw), "  subtitle: File subtitle", "  subtitle: File subtitle\n  title: File title", 1)
 	updated = strings.Replace(updated, "private-token", "future-token", 1)
+	updated = strings.Replace(updated, "private-header", "future-header", 1)
 	if err := os.WriteFile(cfg.Filename(), []byte(updated), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1833,6 +1843,35 @@ func TestConfigurationPendingSources(t *testing.T) {
 	managed, err := os.ReadFile(cfg.FullPath("config.web.yml"))
 	if err != nil || string(managed) != "app:\n  title: Web title\n" {
 		t.Fatal("inspection modified web selections")
+	}
+}
+
+func TestConfigurationPendingPathsKeepInheritedSettings(t *testing.T) {
+	cfg, handler := newConfigurationTestServer(t, "token", "")
+	headers := map[string]string{"Authorization": "Bearer private-token"}
+	raw, err := os.ReadFile(cfg.Filename())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		change string
+		want   []string
+	}{
+		{"# comment only\n", []string{}},
+		// The timeout now comes from the file even though its value matches the default.
+		{"extractors:\n  ytdlp:\n    options:\n      timeout: 15\n", []string{"extractors.ytdlp.options.timeout"}},
+	} {
+		if err := os.WriteFile(cfg.Filename(), []byte(string(raw)+tc.change), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		response := testutil.ServeHTTP(t, handler, http.MethodGet, "/nogon/api/settings", nil, headers)
+		var state struct{ Pending *pendingConfiguration }
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &state) != nil || state.Pending == nil || state.Pending.Status != "changed" {
+			t.Fatal("missing pending configuration")
+		}
+		if !reflect.DeepEqual(state.Pending.ChangedPaths, tc.want) {
+			t.Errorf("pending paths = %v, want %v", state.Pending.ChangedPaths, tc.want)
+		}
 	}
 }
 
