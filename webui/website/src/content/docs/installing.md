@@ -298,10 +298,16 @@ services.nogon = {
 The NixOS module uses a hardened systemd service. The Linux Home Manager module uses a systemd user service, while the Darwin modules use a launchd agent. Use `environmentFile` for secrets on supported Linux services instead of placing them in the world readable Nix store.
 
 Existing `services.hister` settings and `hister` module imports still work.
-Both option names configure the same service; conflicting values produce a Nix
-configuration error. Linux retains `hister.service`, with `nogon.service` as an
-alias. Darwin retains the existing launchd agent name. Keep your current data
-paths and environment files when upgrading.
+Both option names configure the same service. Conflicting values produce a Nix
+configuration error.
+
+On NixOS, when nixpkgs switches to `nogon.service`, move any custom
+`systemd.services.hister` overrides to `systemd.services.nogon`.
+`hister.service` becomes an alias. With `system.stateVersion` below `27.11`,
+the default account and data directory stay `hister` and `/var/lib/hister`.
+If your environment file overrides the module's data directory, port, or
+config path, use `NOGON_DATA_DIR`, `NOGON_PORT`, or `NOGON_CONFIG` for those
+overrides.
 
 To install only the package without enabling a service:
 

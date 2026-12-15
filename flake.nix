@@ -51,18 +51,22 @@
           {
             config,
             lib,
+            modulesPath,
             pkgs,
             ...
           }:
+          let
+            legacy = builtins.pathExists "${modulesPath}/services/web-apps/hister.nix";
+          in
           {
             key = "${inputs.self.outPath}/nixos-module";
-            imports = [
-              (lib.mkAliasOptionModule [ "services" "nogon" ] [ "services" "hister" ])
-            ];
-            services.hister.package = (
+            imports = lib.optional legacy (
+              lib.mkAliasOptionModule [ "services" "nogon" ] [ "services" "hister" ]
+            );
+            services.${if legacy then "hister" else "nogon"}.package = (
               lib.mkDefault inputs.self.packages.${pkgs.stdenvNoCC.hostPlatform.system}.default
             );
-            systemd.services.hister = lib.mkIf config.services.hister.enable {
+            systemd.services.hister = lib.mkIf (legacy && config.services.hister.enable) {
               aliases = [ "nogon.service" ];
             };
           };

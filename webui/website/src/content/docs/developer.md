@@ -451,8 +451,10 @@ full application or activate services; native launchd activation still needs
 verification on macOS.
 
 Module exports have stable identities so importing both names loads each module
-once. Linux service names, Darwin agent names, and legacy environment defaults
-remain unchanged. `go test . -run TestSystemdServiceAliasInstallation` uses
+once. NixOS uses the host's service module. The flake adds the Nogon aliases
+only on hosts that still ship the Hister module.
+
+`go test . -run TestSystemdServiceAliasInstallation` uses
 `systemctl --root` with a temporary fixture to verify that enabling the supplied
 unit creates `nogon.service` as an alias of `hister.service`. See the
 [systemd alias documentation](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html)

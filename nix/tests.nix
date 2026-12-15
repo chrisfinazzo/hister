@@ -4,29 +4,44 @@ let
   packages = flake.packages.${pkgs.stdenv.hostPlatform.system};
   package = packages.nogon or (throw "The Nogon package alias is missing");
   moduleFor = modules: name: modules.${name} or (throw "The ${name} module export is missing");
-  nixos =
-    names: services:
+  nixosForState =
+    stateVersion: names: services:
     (flake.inputs.nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
-      modules = map (moduleFor flake.nixosModules) names ++ [ { inherit services; } ];
+      modules = map (moduleFor flake.nixosModules) names ++ [
+        {
+          inherit services;
+          system.stateVersion = stateVersion;
+        }
+      ];
     }).config;
+  nixos = nixosForState "26.11";
+  # Ask the host which service it provides before importing the flake.
+  hasNogon = (nixos [ ] { }).services ? nogon;
+  unit = if hasNogon then "nogon" else "hister";
+  alias = if hasNogon then "hister" else "nogon";
+  prefix = lib.toUpper unit;
   checkNixos =
-    name:
+    stateVersion: account: name:
     let
-      cfg = nixos [ name ] { ${if name == "default" then "nogon" else name}.enable = true; };
-      service = cfg.systemd.services.hister;
+      cfg = nixosForState stateVersion [ name ] {
+        ${if name == "default" then "nogon" else name}.enable = true;
+      };
+      service = cfg.systemd.services.${unit};
     in
     lib.assertMsg (
-      !(cfg.systemd.services ? nogon)
-      && builtins.elem "nogon.service" service.aliases
-      && service.serviceConfig.User == "hister"
-      && service.serviceConfig.Group == "hister"
-      && service.serviceConfig.StateDirectory == "hister"
-      && service.environment.HISTER_DATA_DIR == "/var/lib/hister"
+      !(cfg.systemd.services ? ${alias})
+      && builtins.elem "${alias}.service" service.aliases
+      && service.serviceConfig.User == account
+      && service.serviceConfig.Group == account
+      && cfg.users.users.${account}.isSystemUser
+      && cfg.users.users.${account}.group == account
+      && service.serviceConfig.StateDirectory == account
+      && service.environment."${prefix}_DATA_DIR" == "/var/lib/${account}"
       && service.serviceConfig.NoNewPrivileges
       && service.serviceConfig.ProtectSystem == "strict"
-      && lib.hasSuffix "/bin/nogon listen" service.serviceConfig.ExecStart
-    ) "${name} must retain the single NixOS service and its storage identity";
+      && service.serviceConfig.ExecStart == "${lib.getExe flake.packages.x86_64-linux.nogon} listen"
+    ) "${name} must use the NixOS ${unit} unit and ${account} account on state version ${stateVersion}";
   mixedNixos = nixos [ "hister" "nogon" ] {
     hister = {
       enable = true;
@@ -38,14 +53,14 @@ let
       configPath = "/etc/hister/config.yml";
     };
   };
-  mixedService = mixedNixos.systemd.services.hister;
+  mixedService = mixedNixos.systemd.services.${unit};
   disabledNixos = nixos [ "nogon" ] { nogon.enable = false; };
   conflictingPorts =
     builtins.tryEval
       (nixos [ "nogon" ] {
         hister.port = 4433;
         nogon.port = 5544;
-      }).services.hister.port;
+      }).services.nogon.port;
   # Evaluate our Home Manager and Darwin modules at their declared output boundary.
   # Native activation is covered by the platform's service manager, not this check.
   userConfig =
@@ -160,23 +175,24 @@ assert lib.assertMsg (
   packages.hister.outPath == package.outPath
 ) "Hister must remain the same package";
 assert lib.assertMsg (package.meta.mainProgram == "nogon") "nix run must select the Nogon command";
-assert builtins.all checkNixos [
+assert builtins.all (checkNixos "26.11" "hister") [
   "hister"
   "nogon"
   "default"
 ];
+assert checkNixos "27.11" unit "nogon";
 assert lib.assertMsg (
   !(disabledNixos.systemd.services ? hister) && !(disabledNixos.systemd.services ? nogon)
 ) "Disabled modules must not create a service";
 assert lib.assertMsg (!conflictingPorts.success) "Conflicting old and new options must be rejected";
 assert lib.assertMsg (
-  !(mixedNixos.systemd.services ? nogon)
-  && mixedService.environment.HISTER_DATA_DIR == "/srv/existing-hister"
-  && mixedService.environment.HISTER_PORT == "5544"
-  && mixedService.environment.HISTER_CONFIG == "/run/hister/config.yml"
+  !(mixedNixos.systemd.services ? ${alias})
+  && mixedService.environment."${prefix}_DATA_DIR" == "/srv/existing-hister"
+  && mixedService.environment."${prefix}_PORT" == "5544"
+  && mixedService.environment."${prefix}_CONFIG" == "/run/${unit}/config.yml"
   && mixedService.serviceConfig.EnvironmentFile == "/run/secrets/hister.env"
   && mixedService.serviceConfig.ReadWritePaths == [ "/srv/existing-hister" ]
-  && builtins.elem "/etc/hister/config.yml:/run/hister/config.yml" mixedService.serviceConfig.BindReadOnlyPaths
+  && builtins.elem "/etc/hister/config.yml:/run/${unit}/config.yml" mixedService.serviceConfig.BindReadOnlyPaths
 ) "Mixed NixOS option and module names must configure the same service";
 assert checkUserNames "homeModules" "x86_64-linux";
 assert checkUserNames "homeModules" "aarch64-darwin";
