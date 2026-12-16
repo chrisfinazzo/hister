@@ -120,25 +120,31 @@ export function choiceLabel(schema: SettingSchema, value: string): string {
 }
 
 export function settingValueSummary(schema: SettingSchema, value: unknown): string {
+  // Read only rows can have incomplete metadata. Never fall back to raw JSON.
+  if (!supportsControl(schema)) return 'Value hidden';
   if (schema.sensitivity === 'secret' || schema.sensitivity === 'url')
     return schema.type === 'string' ? secretSummary(value) : 'Value hidden';
-  if (!['none', 'mixed'].includes(schema.sensitivity)) return 'Value hidden';
-  if (schema.type === 'object') {
-    const item = (value ?? {}) as Record<string, unknown>;
-    return schema.properties
-      .map(
-        (property) =>
-          `${property.label}: ${settingValueSummary(property.schema, item[property.name])}`,
-      )
-      .join(' · ');
+  if (value == null) return 'Not available';
+  if (schema.type === 'list') {
+    if (!Array.isArray(value)) return 'Not available';
+    return value.map((item) => settingValueSummary(schema.items, item)).join(', ') || 'Empty';
   }
-  if (schema.type === 'list' && Array.isArray(value))
-    return value.map((item) => settingValueSummary(schema.items, item)).join(', ');
-  if (schema.type === 'dictionary')
-    return Object.entries((value ?? {}) as Record<string, unknown>)
-      .map(([name, item]) => `${name}: ${settingValueSummary(schema.items, item)}`)
-      .join(' · ');
-  if (schema.sensitivity !== 'none') return 'Value hidden';
+  if (schema.type === 'object' || schema.type === 'dictionary') {
+    if (typeof value !== 'object' || Array.isArray(value)) return 'Not available';
+    const record = value as Record<string, unknown>;
+    const entries: string[] = [];
+    if (schema.type === 'object') {
+      for (const { name, label, schema: member } of schema.properties) {
+        if (Object.hasOwn(record, name))
+          entries.push(`${label}: ${settingValueSummary(member, record[name])}`);
+      }
+    } else {
+      for (const [name, item] of Object.entries(record))
+        entries.push(`${name}: ${settingValueSummary(schema.items, item)}`);
+    }
+    return entries.join(' · ') || 'Empty';
+  }
+  if (typeof value === 'object') return 'Value hidden';
   if (schema.control === 'url' && typeof value === 'string' && value) {
     try {
       const url = new URL(value);
@@ -150,7 +156,7 @@ export function settingValueSummary(schema: SettingSchema, value: unknown): stri
   if (schema.control === 'number' && schema.unit && typeof value === 'number')
     return `${value} ${schema.unit}`;
   if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled';
-  return choiceLabel(schema, String(value ?? ''));
+  return choiceLabel(schema, String(value)) || 'Empty';
 }
 
 export function secretSummary(value: unknown) {
@@ -234,20 +240,27 @@ export function draftSettingValue(field: SettingField, active: SettingValue, edi
   return edit?.action === 'set' ? edit.value : active.value;
 }
 
-export function describeDraftValue(
+export function describeActiveValue(
   field: SettingField,
   active: SettingValue,
-  edit?: SettingEdit,
-  conflicted = false,
+  editable = canEditSetting(field, active),
 ) {
-  const value = draftSettingValue(field, active, edit);
-  if (!edit && value == null && active.secret_present) return 'Value stored (hidden)';
-  if (edit?.action === 'reset' && value === undefined) return 'Use inherited value';
+  const { sensitivity } = field.schema;
+  // Locked and pending mixed values report only whether a secret is stored.
+  const showMembers = sensitivity === 'mixed' && editable && active.value != null;
+  if (sensitivity === 'none' || showMembers) return settingValueSummary(field.schema, active.value);
+  return active.secret_present ? 'Value stored (hidden)' : 'No stored value';
+}
+
+export function describeDraftValue(field: SettingField, edit: SettingEdit, conflicted = false) {
+  if (edit.action === 'reset')
+    return field.default === undefined
+      ? 'Use inherited value'
+      : `Use inherited value (${settingValueSummary(field.schema, field.default)})`;
   // A retained collection or secret reference may belong to a previous schema.
-  if (conflicted && edit?.action === 'set' && value !== null && typeof value === 'object')
+  if (conflicted && edit.value !== null && typeof edit.value === 'object')
     return 'Value hidden until the conflict is resolved';
-  const text = settingValueSummary(field.schema, value) || 'Empty';
-  return edit?.action === 'reset' ? `Use inherited value (${text})` : text;
+  return settingValueSummary(field.schema, edit.value);
 }
 
 // Project the submitted edits separately from the user's selections so undoing

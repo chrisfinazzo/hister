@@ -7,8 +7,10 @@
   import { Check, Eye, Folder, Info, Lock, Minus, Pencil } from '@lucide/svelte';
   import {
     canEditSetting,
-    choiceLabel,
+    describeActiveValue,
+    describeDraftValue,
     draftSettingValue,
+    settingValueSummary,
     sourceLabel,
     type SettingField,
     type SettingCondition,
@@ -94,6 +96,7 @@
       : undefined,
   );
   const value = $derived(draftSettingValue(field, active, inputEdit));
+  const activeText = $derived(describeActiveValue(field, active, editable));
   const id = $derived(`${preview ? 'pending' : 'setting'}-${field.path}`);
   const description = $derived(
     `${id}-description${edit ? ` ${id}-status` : ''}${errors.length ? ` ${id}-errors` : ''}${conflict ? ` ${id}-conflict` : ''}`,
@@ -112,24 +115,6 @@
         ? undefined
         : { path: field.path, action: 'set', value },
     );
-  }
-  function display(value: unknown): string {
-    if (field.schema.sensitivity !== 'none') return 'Value hidden';
-    if (value === undefined || value === null) return 'Not available';
-    if (value === '') return 'Empty';
-    if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled';
-    if (typeof value === 'number' && field.schema.control === 'number' && field.schema.unit)
-      return `${value} ${field.schema.unit}`;
-    if (
-      Array.isArray(value) &&
-      field.schema.type === 'list' &&
-      field.schema.items?.control === 'select'
-    ) {
-      const items = field.schema.items;
-      return value.map((item) => choiceLabel(items, String(item))).join(', ') || 'Empty';
-    }
-    if (typeof value === 'string') return choiceLabel(field.schema, value);
-    return typeof value === 'object' ? JSON.stringify(value) : String(value);
   }
 </script>
 
@@ -236,10 +221,6 @@
         <p id={`${id}-description`} class="text-text-brand-muted text-sm leading-relaxed">
           {field.available_when?.message}
         </p>
-      {:else if field.schema.sensitivity !== 'none' && !editable}
-        <p {id} class="text-text-brand min-w-0 text-sm">
-          {active.secret_present ? 'Value stored (hidden)' : 'No stored value'}
-        </p>
       {:else if directories}
         <div {id} class="w-full min-w-0 space-y-3" aria-describedby={description}>
           {#each directories.values as directory, index}
@@ -268,31 +249,30 @@
                         {:else if property.schema.type === 'boolean'}
                           <span class="inline-flex items-center gap-1.5">
                             {#if member === true}
-                              <Check class="size-3.5" aria-hidden="true" />Enabled
+                              <Check class="size-3.5" aria-hidden="true" />
                             {:else}
-                              <Minus
-                                class="text-text-brand-muted size-3.5"
-                                aria-hidden="true"
-                              />Disabled
+                              <Minus class="text-text-brand-muted size-3.5" aria-hidden="true" />
                             {/if}
+                            {settingValueSummary(property.schema, member === true)}
                           </span>
                         {:else if member == null || member === '' || (Array.isArray(member) && member.length === 0)}
                           <span class="text-text-brand-muted">
                             {directoryEmptyValues[property.name] ?? 'None'}
                           </span>
-                        {:else if Array.isArray(member)}
+                        {:else if property.schema.type === 'list' && Array.isArray(member)}
+                          {@const items = property.schema.items}
                           <div class="flex min-w-0 flex-wrap gap-1.5">
                             {#each member as item}
                               <Badge
                                 variant="outline"
                                 class="border-border-brand-muted text-text-brand max-w-full font-mono font-normal whitespace-normal"
                               >
-                                {String(item)}
+                                {settingValueSummary(items, item)}
                               </Badge>{' '}
                             {/each}
                           </div>
                         {:else}
-                          {display(member)}
+                          {settingValueSummary(property.schema, member)}
                         {/if}
                       </dd>
                     </div>
@@ -305,7 +285,7 @@
           {/each}
         </div>
       {:else if !editable}
-        <p {id} class="text-text-brand min-w-0 text-sm">{display(active.value)}</p>
+        <p {id} class="text-text-brand min-w-0 text-sm">{activeText}</p>
       {:else if collection}
         <SettingsCollection
           {id}
@@ -336,7 +316,7 @@
     </div>
     {#if edit && !collection}
       <p id={`${id}-status`} class="text-text-brand-muted text-xs break-words">
-        Current value: {display(active.value)}. {edit.action === 'reset'
+        Current value: {activeText}. {edit.action === 'reset'
           ? 'Reset to the inherited value on save.'
           : 'Unsaved change.'}
       </p>
@@ -352,11 +332,7 @@
       >
         <p>{conflict}</p>
         <p class="text-text-brand-muted [overflow-wrap:anywhere]">
-          Your draft: {edit?.action === 'reset'
-            ? 'Reset to the inherited value'
-            : field.schema.sensitivity === 'none'
-              ? display(edit?.value ?? editor?.value)
-              : 'Value hidden'}
+          Your draft: {edit ? describeDraftValue(field, edit, true) : 'Unfinished item'}
         </p>
         <div class="flex flex-wrap gap-2">
           <Button

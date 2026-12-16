@@ -21,6 +21,7 @@
     findSettings,
     groupSettings,
     resolveSettingsDraft,
+    describeActiveValue,
     describeDraftValue,
     sameSetting,
     type SettingCondition,
@@ -658,17 +659,12 @@
                           <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
                             <dt class="text-text-brand-muted">Current</dt>
                             <dd class="whitespace-pre-wrap">
-                              {describeDraftValue(field, active)}
+                              {describeActiveValue(field, active)}
                             </dd>
                             {#if edit}
                               <dt class="text-text-brand-muted">Proposed</dt>
                               <dd class="whitespace-pre-wrap">
-                                {describeDraftValue(
-                                  field,
-                                  active,
-                                  edit,
-                                  !!workflow.conflicts[path],
-                                )}
+                                {describeDraftValue(field, edit, !!workflow.conflicts[path])}
                               </dd>
                             {/if}
                           </dl>

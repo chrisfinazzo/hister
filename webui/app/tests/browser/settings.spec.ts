@@ -1406,6 +1406,37 @@ test('a locked search engine URL stays visible without secret controls', async (
   ).toHaveCount(0);
 });
 
+test('URL credentials stay hidden in current, pending and conflicting settings', async ({
+  page,
+}) => {
+  const { state } = await ordinarySettingsAPI(page);
+  const url = state.values.find((entry) => entry.path === 'app.search_url')!;
+  await page.goto('/settings');
+  const row = page.getByRole('region', { name: 'Search engine URL', exact: true });
+  await row.getByRole('textbox').fill('https://user:draft-password@search.example/?q={query}');
+
+  state.revision = 'revision-2';
+  url.source = { kind: 'file', locked: true, web_selected: true };
+  url.value = 'https://user:active-password@search.example/?q={query}';
+  state.pending = {
+    status: 'changed',
+    changed_paths: [url.path],
+    values: [{ ...url, value: 'https://user:pending-password@search.example/?q={query}' }],
+  };
+  await page.getByRole('button', { name: 'Refresh settings', exact: true }).click();
+  const hidden = 'URL with credentials (hidden)';
+  await expect(row.getByRole('alert')).toContainText(`Your draft: ${hidden}`);
+  await expect(row).toContainText(`Current value: ${hidden}`);
+  await expect(row.getByText(hidden, { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Pending Search engine URL' })).toContainText(
+    hidden,
+  );
+  await page.getByRole('button', { name: '1 unsaved change' }).click();
+  const summary = page.getByRole('region', { name: 'Draft changes' });
+  await expect(summary.getByRole('definition')).toHaveText([hidden, hidden]);
+  await expect(page.getByRole('main')).not.toContainText('-password');
+});
+
 async function patternSettingsAPI(page: Page) {
   const { state } = await settingsAPI(page);
   state.fields.push({
@@ -1693,6 +1724,23 @@ test('pattern rows wrap long names and expressions without hiding their actions'
     true,
   );
   await page.screenshot({ path: testInfo.outputPath('long-pattern-row.png') });
+});
+
+test('locked and pending shortcuts show readable action labels', async ({ page }) => {
+  const { state } = await hotkeySettingsAPI(page);
+  const shortcuts = state.values.find((entry) => entry.path === 'hotkeys.web')!;
+  shortcuts.source = { kind: 'file', locked: true, web_selected: false };
+  state.pending = {
+    status: 'changed',
+    changed_paths: [shortcuts.path],
+    values: [{ ...shortcuts, value: { '?': 'show_hotkeys' } }],
+  };
+  await page.goto('/settings?tab=hotkeys');
+  const active = page.getByRole('region', { name: 'Web keyboard shortcuts', exact: true });
+  const pending = page.getByRole('region', { name: 'Pending Web keyboard shortcuts' });
+  await expect(active).toContainText('alt+x: Focus search input');
+  await expect(pending).toContainText('?: Show keyboard shortcuts');
+  await expect(page.getByRole('tabpanel')).not.toContainText(/focus_search_input|show_hotkeys/);
 });
 
 test('web hotkeys use named actions and save a shared draft with working shortcuts', async ({
@@ -5366,6 +5414,29 @@ test('new crawler cookies accept a value directly and preserve existing secrets'
       ],
     },
   ]);
+});
+
+test('a conflict keeps a secret draft hidden when the new schema describes plain text', async ({
+  page,
+}) => {
+  const state = await crawlerSettingsAPI(page);
+  const proxy = state.fields.find((field) => field.path === 'crawler.proxy')!;
+  await page.goto('/settings?tab=crawler');
+  const row = page.getByRole('region', { name: proxy.label, exact: true });
+  await row.getByLabel(proxy.label, { exact: true }).fill('private-proxy-draft');
+
+  state.revision = 'revision-2';
+  proxy.schema = { type: 'string', control: 'text', sensitivity: 'none', collection: 'none' };
+  const active = state.values.find((entry) => entry.path === proxy.path)!;
+  active.value = 'Managed proxy';
+  active.source = { kind: 'file', locked: true, web_selected: true };
+  await page.getByRole('button', { name: 'Refresh settings', exact: true }).click();
+  const hidden = 'Value hidden until the conflict is resolved';
+  await expect(row.getByRole('alert')).toContainText(hidden);
+  await page.getByRole('button', { name: '1 unsaved change' }).click();
+  const summary = page.getByRole('region', { name: 'Draft changes' });
+  await expect(summary.getByRole('definition')).toHaveText(['Managed proxy', hidden]);
+  await expect(page.getByRole('main')).not.toContainText('private-proxy-draft');
 });
 
 test('an empty crawler proxy accepts a URL directly and offers actions only after saving', async ({
