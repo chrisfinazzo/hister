@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy, tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { beforeNavigate, goto } from '$app/navigation';
   import { resolve } from '$app/paths';
@@ -11,12 +11,10 @@
   import * as Tooltip from '@nogon/components/ui/tooltip';
   import * as Dialog from '@nogon/components/ui/dialog';
   import { ChevronDown, Search, TriangleAlert } from '@lucide/svelte';
-  import { fetchConfig, resetConfig } from '#lib/api.js';
-  import { accessChangeInitiator, publicConfig } from '#lib/stores.js';
   import { redirectToAuth } from '#lib/auth-navigation.js';
   import SettingsField from '#lib/components/SettingsField.svelte';
   import SettingsAccess from '#lib/components/SettingsAccess.svelte';
-  import { SettingsSave, type AccessConfirmation } from '#lib/settings-save.svelte.js';
+  import { SettingsWorkflow } from '#lib/settings-workflow.svelte.js';
   import {
     categoryLabels,
     choiceLabel,
@@ -24,63 +22,29 @@
     groupSettings,
     resolveSettingsDraft,
     describeDraftValue,
-    settingsRequest,
-    reloadConfiguration,
     sameSetting,
-    canEditSetting,
-    SettingsError,
-    type SettingsState,
-    type SettingsDraft,
-    type SettingEdit,
     type SettingCondition,
-    type SettingError,
-    type SettingItemEditor,
-    type SettingRemoval,
   } from '#lib/settings.js';
 
-  const activityMessages = {
-    loading: 'Loading settings…',
-    refreshing: 'Refreshing settings…',
-    reloading: 'Reloading configuration. Service may be briefly interrupted…',
-    checking: 'Checking item…',
-    reconnecting: 'Reconnecting and reading active settings…',
-  };
-  type SettingsActivity = keyof typeof activityMessages;
-  type EditingPhase = 'editing' | 'refresh-required';
-  type SettingsWorkflow =
-    | { phase: EditingPhase | 'denied' | 'closed' }
-    | { phase: 'working'; activity: SettingsActivity | SettingsSave; resume: EditingPhase }
-    | { phase: 'access'; access: AccessConfirmation };
-
-  let settings = $state<SettingsState | null>(null);
-  let edits = $state<Record<string, SettingEdit>>({});
-  let editor = $state<SettingItemEditor | null>(null);
-  let removal = $state<SettingRemoval | null>(null);
-  let conflicts = $state<Record<string, string>>({});
-  let errors = $state<SettingError[]>([]);
-  let workflow = $state<SettingsWorkflow>({
-    phase: 'working',
-    activity: 'loading',
-    resume: 'editing',
+  const workflow = new SettingsWorkflow({
+    onLoginRequired: redirectToAuth,
+    onSaved: (subject) =>
+      toast.success(`Saved ${subject} for this instance.`, { id: 'settings-save' }),
+    onEditorClosed: async ({ path, index }) => {
+      // Wait until the control is enabled again before returning keyboard focus.
+      await tick();
+      document
+        .getElementById(`setting-${path}-${index === null ? 'add' : `${index}-edit`}`)
+        ?.focus();
+    },
   });
-  let message = $state(activityMessages.loading);
-  let problem = $state('');
+  const settings = $derived(workflow.settings);
+  const review = $derived(workflow.review);
+  const access = $derived(workflow.access);
+  const editor = $derived(workflow.editor);
+  const editCount = $derived(workflow.editedPaths.size);
   let searchQuery = $state('');
   let summaryOpen = $state(false);
-  const busy = $derived(workflow.phase === 'working');
-  const denied = $derived(workflow.phase === 'denied');
-  const needsReload = $derived(
-    workflow.phase === 'refresh-required' ||
-      (workflow.phase === 'working' && workflow.resume === 'refresh-required'),
-  );
-  const activeSave = $derived(
-    workflow.phase === 'working' && workflow.activity instanceof SettingsSave
-      ? workflow.activity
-      : null,
-  );
-  const review = $derived(activeSave?.review ?? null);
-  const access = $derived(workflow.phase === 'access' ? workflow.access : null);
-  let destroyed = false;
   const sidebarLayout = new MediaQuery('(min-width: 64rem)');
   const categories = $derived([...new Set(settings?.fields.map((field) => field.category) ?? [])]);
   const settingsUrl = $derived(page.shallow?.url ?? page.url);
@@ -88,46 +52,23 @@
   const category = $derived(
     categories.includes(requestedCategory) ? requestedCategory : (categories[0] ?? 'app'),
   );
-  const values = $derived(new Map(settings?.values.map((value) => [value.path, value]) ?? []));
-  const draftSettings = $derived(resolveSettingsDraft(settings?.fields ?? [], values, edits));
-  const visibleEditor = $derived(
-    editor && !draftSettings.unavailable.has(editor.path) ? editor : null,
-  );
-  const editedPaths = $derived(
-    new Set([...Object.keys(draftSettings.edits), ...(visibleEditor ? [visibleEditor.path] : [])]),
-  );
-  const editCount = $derived(editedPaths.size);
-  const dirty = $derived(editCount > 0);
-  const draftRows = $derived(
-    Array.from(editedPaths, (path) => ({
-      path,
-      field: settings?.fields.find((field) => field.path === path),
-      active: values.get(path),
-      edit: draftSettings.edits[path],
-    })),
-  );
-  const uninterruptedDraft = $derived(
-    draftRows.every(({ field, edit }) => !edit || field?.applies_without_reload),
-  );
-  const statusMessage = $derived(activeSave?.message ?? message);
   $effect(() => {
-    if (!dirty) summaryOpen = false;
+    if (!workflow.dirty) summaryOpen = false;
   });
-  const conflictCount = $derived(Object.keys(conflicts).length);
   const pendingValues = $derived(
     new Map(settings?.pending?.values?.map((value) => [value.path, value]) ?? []),
   );
   const pendingSettings = $derived(resolveSettingsDraft(settings?.fields ?? [], pendingValues, {}));
   const pendingChanges = $derived.by(() => {
     if (!pendingValues.size) return pendingValues;
-    const active = resolveSettingsDraft(settings?.fields ?? [], values, {});
+    const active = resolveSettingsDraft(settings?.fields ?? [], workflow.values, {});
     // Older servers omit changed_paths. Only the server can compare hidden values.
     const paths = settings?.pending?.changed_paths;
     const changed = paths && new Set(paths);
     return new Map(
       [...pendingValues].filter(
         ([path, pending]) =>
-          (changed ? changed.has(path) : !sameSetting(values.get(path), pending)) ||
+          (changed ? changed.has(path) : !sameSetting(workflow.values.get(path), pending)) ||
           active.unavailable.has(path) !== pendingSettings.unavailable.has(path),
       ),
     );
@@ -142,420 +83,40 @@
   const visibleFields = $derived(
     settings?.fields.filter(
       (field) =>
-        !draftSettings.unavailable.has(field.path) ||
+        !workflow.draft.unavailable.has(field.path) ||
         field.available_when?.message ||
         pendingChanges.has(field.path) ||
-        draftSettings.edits[field.path] ||
-        conflicts[field.path] ||
-        errors.some((error) => error.path === field.path),
+        workflow.draft.edits[field.path] ||
+        workflow.conflicts[field.path] ||
+        workflow.errors.some((error) => error.path === field.path),
     ) ?? [],
   );
   const groups = $derived(groupSettings(visibleFields, category));
   const matches = $derived(findSettings(settings?.fields ?? [], searchQuery));
 
   onMount(() => {
-    void load();
+    void workflow.load();
+    return () => workflow.close();
   });
-  onDestroy(() => {
-    destroyed = true;
-    activeSave?.cancel();
-    accessChangeInitiator.set(null);
-    clearDraft();
-    workflow = { phase: 'closed' };
-  });
+
   beforeNavigate((navigation) => {
     if (navigation.shallow && navigation.to?.url.pathname === page.url.pathname) return;
-    if (navigation.willUnload || (!access && !dirty && !busy)) return;
-    const warning = access
-      ? 'Leave Settings before confirming access? Any private confirmation code on this page will be lost. Without it, you may need to wait for automatic rollback instead of confirming or restoring settings.'
-      : activeSave?.submitted
-        ? 'The save request has already been sent. Leave Settings before checking the result?'
-        : 'Leave Settings and discard unsaved changes?';
-    if (window.confirm(warning)) leaveSave();
+    const warning = workflow.leaveWarning;
+    if (navigation.willUnload || !warning) return;
+    if (window.confirm(warning)) workflow.leaveSave();
     else navigation.cancel();
   });
 
   function beforeUnload(event: BeforeUnloadEvent) {
-    if (!dirty && !access) return;
+    if (!workflow.dirty && !access) return;
     event.preventDefault();
     event.returnValue = '';
   }
 
-  function leaveSave() {
-    const operation = activeSave;
-    if (!operation) return;
-    operation.cancel();
-    // The browser can restore this page from its navigation cache.
-    if (operation.submitted) {
-      workflow = { phase: 'refresh-required' };
-      message = '';
-      problem = 'Refresh settings to check the result of the submitted save.';
-    } else {
-      workflow = { phase: 'editing' };
-      clearDraft();
-      message = 'Unsaved changes discarded.';
-    }
-  }
-
-  function beginWork(activity: SettingsActivity | SettingsSave) {
-    workflow = {
-      phase: 'working',
-      activity,
-      resume: needsReload ? 'refresh-required' : 'editing',
-    };
-    problem = '';
-    message = typeof activity === 'string' ? activityMessages[activity] : '';
-    const operation = workflow;
-    // A completed request must not replace a review, access confirmation,
-    // denied state, or a newer operation that has already taken over.
-    return () => {
-      if (workflow === operation) workflow = { phase: operation.resume };
-    };
-  }
-
-  function requireRefresh(required = true) {
-    const phase = required ? 'refresh-required' : 'editing';
-    if (workflow.phase === 'working') workflow.resume = phase;
-    else if (workflow.phase === 'editing' || workflow.phase === 'refresh-required')
-      workflow = { phase };
-  }
-
-  function clearDraft() {
-    edits = {};
-    editor = null;
-    removal = null;
-    conflicts = {};
-    errors = [];
-  }
-
-  function dismissReview() {
-    if (!review) return;
-    activeSave?.cancel();
-    workflow = { phase: 'editing' };
-  }
-
-  function denyAccess() {
-    settings = null;
-    clearDraft();
-    workflow = { phase: 'denied' };
-    problem = 'You do not have permission to configure this instance.';
-    message = '';
-  }
-
-  // Only reads are retried. A disconnected save may already have committed.
-  async function retryRead<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
-      if (destroyed) throw new Error('Settings closed');
-      signal?.throwIfAborted();
-      try {
-        const result = await read();
-        signal?.throwIfAborted();
-        return result;
-      } catch (error) {
-        const retryable =
-          error instanceof TypeError ||
-          (error instanceof SettingsError
-            ? error.status === 503
-            : error instanceof Error && error.cause === 503);
-        if (!retryable || attempt >= 19 || destroyed) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
-    }
-  }
-
-  function reconcile(next: SettingsState) {
-    const previous = new Map(settings?.values.map((value) => [value.path, value]));
-    const current = new Map(next.values.map((value) => [value.path, value]));
-    for (const path of new Set([...Object.keys(edits), ...(editor ? [editor.path] : [])])) {
-      const field = next.fields.find((field) => field.path === path);
-      const active = current.get(path);
-      if (!field || !active || !canEditSetting(field, active)) {
-        conflicts[path] =
-          'This setting is no longer editable. Use the current value to remove your draft.';
-      } else if (!sameSetting(previous.get(path), active)) {
-        conflicts[path] =
-          field.schema.sensitivity === 'none'
-            ? 'The active setting changed. Review your draft before saving.'
-            : 'Stored secret references changed. Use the current value and reapply your edits.';
-      }
-    }
-    settings = next;
-    // A removal snapshot may contain references from the previous revision.
-    removal = null;
-  }
-
-  async function readActive(preserveDraft = false, signal?: AbortSignal) {
-    const next = await retryRead(
-      () => settingsRequest<SettingsState>('', undefined, signal),
-      signal,
-    );
-    await retryRead(() => {
-      resetConfig();
-      return fetchConfig();
-    }, signal);
-    if (preserveDraft) reconcile(next);
-    else settings = next;
-    if (next.pending_access)
-      startAccess({
-        destination: next.pending_access.destination_url,
-        initial: next.pending_access,
-      });
-  }
-
-  function startAccess(confirmation: AccessConfirmation) {
-    clearDraft();
-    workflow = { phase: 'access', access: confirmation };
-    problem = '';
-    message = '';
-  }
-
-  function showSavedToast(subject: string) {
-    if (!destroyed) toast.success(`Saved ${subject} for this instance.`, { id: 'settings-save' });
-  }
-
-  async function finishAccess(outcome: 'confirmed' | 'cancelled' | 'ended') {
-    const finish = beginWork('reconnecting');
-    clearDraft();
-    const result =
-      outcome === 'confirmed'
-        ? 'Settings confirmed and saved.'
-        : outcome === 'cancelled'
-          ? 'Previous settings restored.'
-          : 'No access change is awaiting confirmation. Check the active settings before making another change.';
-    try {
-      await readActive();
-      requireRefresh(false);
-      problem = '';
-      message = result;
-      if (outcome === 'confirmed') showSavedToast('access settings');
-    } catch {
-      requireRefresh();
-      message = '';
-      problem = `${result} Reopen Nogon at ${outcome === 'confirmed' ? 'the confirmed' : 'the original'} address and sign in to read the active settings.`;
-    } finally {
-      accessChangeInitiator.set(null);
-      finish();
-    }
-  }
-
-  async function load() {
-    const finish = beginWork('loading');
-    try {
-      const config = await retryRead(() => fetchConfig());
-      if (!config.canConfigure) {
-        if (!config.authenticated && config.authMode !== 'none') {
-          redirectToAuth();
-          return;
-        }
-        denyAccess();
-        return;
-      }
-      settings = await retryRead(() => settingsRequest<SettingsState>());
-      clearDraft();
-      requireRefresh(false);
-      if (settings.pending_access)
-        startAccess({
-          destination: settings.pending_access.destination_url,
-          initial: settings.pending_access,
-        });
-      message = '';
-    } catch (error) {
-      handleError(error);
-    } finally {
-      finish();
-    }
-  }
-
-  async function refreshSettings() {
-    if (busy || denied) return;
-    if (!settings) {
-      resetConfig();
-      await load();
-      return;
-    }
-    const finish = beginWork('refreshing');
-    try {
-      await readActive(true);
-      errors = [];
-      requireRefresh(false);
-      message = conflictCount
-        ? 'Settings refreshed. Resolve the highlighted draft conflicts before saving.'
-        : 'Settings refreshed. Your unsaved changes have been kept.';
-    } catch (error) {
-      handleError(error);
-      requireRefresh();
-    } finally {
-      finish();
-    }
-  }
-
-  async function applyConfiguration() {
-    if (busy || !settings || settings.pending?.status !== 'changed') return;
-    const finish = beginWork('reloading');
-    let reloaded = false;
-    try {
-      await reloadConfiguration();
-      reloaded = true;
-      await readActive(true);
-      errors = [];
-      requireRefresh(false);
-      message = conflictCount
-        ? 'Configuration reloaded. Resolve the highlighted draft conflicts before saving.'
-        : 'Configuration reloaded. Your unsaved changes have been kept.';
-    } catch (error) {
-      handleError(error);
-      requireRefresh();
-      if (denied) return;
-      if (reloaded) {
-        problem =
-          'Configuration was reloaded, but active settings could not be refreshed. Refresh settings before saving. If the server address or sign-in settings changed, reopen Nogon using the new connection settings.';
-      } else {
-        if (!(error instanceof SettingsError)) {
-          problem =
-            'The reload response was lost. The configuration may have been applied. Refresh settings to check the active values before continuing.';
-        }
-        // A reload is never retried automatically, even when its response is lost.
-        try {
-          await readActive(true);
-        } catch (readError) {
-          if (readError instanceof SettingsError && [401, 403].includes(readError.status))
-            handleError(readError);
-          else
-            problem +=
-              ' Active settings could not be read. If the server address or sign-in settings changed, reopen Nogon using the new connection settings.';
-        }
-      }
-    } finally {
-      finish();
-    }
-  }
-
-  function handleError(error: unknown) {
-    if (error instanceof SettingsError) {
-      if (error.status === 403 || error.status === 401) {
-        denyAccess();
-      } else if (error.status === 409) {
-        requireRefresh();
-        problem =
-          error.code === 'sources_changed'
-            ? 'Configuration sources changed or cannot be read. Refresh settings to check the file changes.'
-            : 'Settings changed since you opened this page. Refresh settings before saving again.';
-      } else {
-        errors = error.fields;
-        problem = error.fields.length ? '' : error.message;
-      }
-    } else {
-      problem = 'Could not reach the server. Please try again.';
-    }
-    message = '';
-  }
-
-  function update(path: string, edit?: SettingEdit) {
-    dismissReview();
-    if (editor?.path === path) editor = null;
-    if (removal?.path === path) removal = null;
-    if (edit) edits[path] = edit;
-    else delete edits[path];
-    delete conflicts[path];
-    errors = errors.filter((error) => error.path !== path);
-    if (!needsReload) problem = '';
-    message = '';
-  }
-
-  async function changeEditor(next: SettingItemEditor | null) {
-    const previous = editor;
-    editor = next;
-    if (!next && previous) {
-      errors = errors.filter((error) => error.path !== previous.path);
-      if (!edits[previous.path]) delete conflicts[previous.path];
-      if (!needsReload) problem = '';
-      await tick();
-      document
-        .getElementById(
-          `setting-${previous.path}-${previous.index === null ? 'add' : `${previous.index}-edit`}`,
-        )
-        ?.focus();
-    }
-  }
-
-  function collectionEdit(path: string, value: unknown): SettingEdit | undefined {
-    return JSON.stringify(value) === JSON.stringify(values.get(path)?.value)
-      ? undefined
-      : { path, action: 'set', value };
-  }
-
-  async function finishItem(path: string, value: unknown) {
-    if (
-      !settings ||
-      busy ||
-      needsReload ||
-      settings.pending ||
-      conflicts[path] ||
-      editor?.path !== path
-    )
-      return;
-    const edit = collectionEdit(path, value);
-    const itemEdits = { ...edits };
-    if (edit) itemEdits[path] = edit;
-    else delete itemEdits[path];
-    const draft = Object.values(resolveSettingsDraft(settings.fields, values, itemEdits).edits);
-    const finish = beginWork('checking');
-    let otherErrors: SettingError[] = [];
-    try {
-      try {
-        await settingsRequest('/validate', { revision: settings.revision, edits: draft });
-      } catch (error) {
-        // Other fields can be corrected after finishing this item.
-        if (
-          error instanceof SettingsError &&
-          error.status === 422 &&
-          error.fields.length &&
-          error.fields.every((field) => field.path && field.path !== path)
-        )
-          otherErrors = error.fields;
-        else throw error;
-      }
-      const finished = editor;
-      update(path, edit);
-      errors = otherErrors;
-      message = 'Item ready. Save and apply activates your changes.';
-      // The summary button must be enabled before returning keyboard focus.
-      finish();
-      await tick();
-      document
-        .getElementById(
-          `setting-${path}-${finished?.index === null ? 'add' : `${finished?.index}-edit`}`,
-        )
-        ?.focus();
-    } catch (error) {
-      handleError(error);
-    } finally {
-      finish();
-    }
-  }
-
-  function removeItem(path: string, value: unknown, previous: unknown) {
-    update(path, collectionEdit(path, value));
-    removal = { path, value: previous };
-  }
-
-  function undoRemoval() {
-    if (!removal) return;
-    update(removal.path, collectionEdit(removal.path, removal.value));
-  }
-
-  function discard() {
-    if (busy || !dirty) return;
-    dismissReview();
-    clearDraft();
-    if (!needsReload) problem = '';
-    message = 'Unsaved changes discarded.';
-  }
-
   function tabErrors(tab: string) {
     return [
-      ...errors,
-      ...Object.entries(conflicts).map(([path, message]) => ({ path, message })),
+      ...workflow.errors,
+      ...Object.entries(workflow.conflicts).map(([path, message]) => ({ path, message })),
     ].filter((error) => error.path.split('.')[0] === tab);
   }
 
@@ -615,97 +176,10 @@
     selectCategory(categories[next]);
     document.getElementById(`tab-${categories[next]}`)?.focus();
   }
-
-  function cancelReview() {
-    if (!review) return;
-    dismissReview();
-    message = 'Sensitive changes were not applied. Your draft is still here.';
-  }
-
-  function currentDraft(): SettingsDraft {
-    return {
-      revision: settings!.revision,
-      edits: $state.snapshot(Object.values(draftSettings.edits)),
-    };
-  }
-
-  async function save() {
-    if (
-      !settings ||
-      access ||
-      busy ||
-      !dirty ||
-      visibleEditor ||
-      needsReload ||
-      settings.pending ||
-      conflictCount
-    )
-      return;
-    const draft = currentDraft();
-    const operation = new SettingsSave(draft, settings.fields, uninterruptedDraft, page.url.href);
-    const finish = beginWork(operation);
-    errors = [];
-    try {
-      const confirmation = await operation.result;
-      if (operation.signal.aborted) return;
-      if (confirmation) {
-        if (confirmation.initial?.confirmation_token) accessChangeInitiator.set($publicConfig);
-        startAccess(confirmation);
-        return;
-      }
-      clearDraft();
-      await readActive(false, operation.signal);
-      if (operation.signal.aborted) return;
-      message = 'Settings saved and applied.';
-      const path = draft.edits[0].path;
-      showSavedToast(
-        draft.edits.length === 1
-          ? `“${settings.fields.find((field) => field.path === path)?.label ?? path}”`
-          : `${draft.edits.length} settings`,
-      );
-    } catch (error) {
-      if (operation.signal.aborted) return;
-      handleError(error);
-      if (error instanceof SettingsError && error.code === 'sources_changed') {
-        try {
-          await readActive(true, operation.signal);
-          if (settings?.pending) problem = '';
-        } catch (readError) {
-          if (operation.signal.aborted) return;
-          handleError(readError);
-        }
-        requireRefresh();
-      }
-      if (operation.submitted && !(error instanceof SettingsError && error.status < 500)) {
-        requireRefresh();
-        if (operation.phase === 'saved')
-          problem =
-            'Settings were saved, but active settings could not be refreshed. Refresh settings before making another change.';
-        else if (!(error instanceof SettingsError))
-          problem =
-            'Nogon could not confirm the save. The change may have been applied. Refresh settings to check the active values before saving again.';
-        else problem += ' Refresh settings before saving again.';
-        // Show the active values alongside the retained draft, without accepting
-        // a new revision for another save until the owner explicitly reloads.
-        if (operation.phase !== 'saved') {
-          try {
-            await readActive(true, operation.signal);
-          } catch (readError) {
-            if (operation.signal.aborted) return;
-            if (readError instanceof SettingsError && [401, 403].includes(readError.status))
-              handleError(readError);
-            else problem += ' The server could not be reached to read active settings.';
-          }
-        }
-      }
-    } finally {
-      finish();
-    }
-  }
 </script>
 
 <svelte:head><title>Instance settings | Nogon</title></svelte:head>
-<svelte:window onbeforeunload={beforeUnload} onpagehide={leaveSave} />
+<svelte:window onbeforeunload={beforeUnload} onpagehide={() => workflow.leaveSave()} />
 
 {#snippet requirements(condition: SettingCondition, ancestors: string[])}
   {#each condition.any_of as path, index}
@@ -713,7 +187,7 @@
     {#if index > 0}
       or
     {/if}
-    {#if prerequisite && !draftSettings.unavailable.has(path)}
+    {#if prerequisite && !workflow.draft.unavailable.has(path)}
       <a
         href={categoryUrl(prerequisite.category, `setting-${path}-row`)}
         onclick={followSettingLink}
@@ -738,7 +212,7 @@
     <div class="flex shrink-0 flex-col px-4 md:px-6">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="font-space text-2xl font-bold tracking-tight">Instance settings</h2>
-        {#if !denied && !access}
+        {#if !workflow.denied && !access}
           <div class="flex flex-wrap items-center gap-3">
             <a
               href={resolve('/preferences')}
@@ -749,8 +223,8 @@
             <Button
               type="button"
               variant="outline"
-              disabled={busy}
-              onclick={refreshSettings}
+              disabled={workflow.busy}
+              onclick={() => workflow.refresh()}
               size="sm"
             >
               Refresh settings
@@ -758,7 +232,7 @@
           </div>
         {/if}
       </div>
-      {#if settings && !denied && !access}
+      {#if settings && !workflow.denied && !access}
         <search class="my-2 w-full max-w-xl">
           <div class="relative">
             <Search
@@ -793,7 +267,7 @@
               {#each matches as match (match.path)}
                 {@const field = match.field}
                 {@const requirement = [match.availableWhen, field.available_when].find(
-                  (condition) => !draftSettings.isAvailable(condition),
+                  (condition) => !workflow.draft.isAvailable(condition),
                 )}
                 {#snippet resultLabel()}
                   <span class="font-medium">{match.label}</span>
@@ -824,18 +298,22 @@
           {/if}
         </search>
       {/if}
-      {#if problem || errors.length}<div role="alert" class="text-nogon-rose my-2 text-sm">
+      {#if workflow.problem || workflow.errors.length}<div
+          role="alert"
+          class="text-nogon-rose my-2 text-sm"
+        >
           <p>
-            {problem || 'Please correct the highlighted settings.'}{needsReload && dirty
+            {workflow.problem ||
+              'Please correct the highlighted settings.'}{workflow.needsRefresh && workflow.dirty
               ? ' Your draft is still here.'
               : ''}
           </p>
-          {#if errors.length}
+          {#if workflow.errors.length}
             <ul class="max-h-[25dvh] list-disc space-y-1 overflow-y-auto pl-5">
-              {#each errors as error}
+              {#each workflow.errors as error}
                 {@const field = settings?.fields.find((field) => field.path === error.path)}
                 <li>
-                  {#if field && values.has(field.path)}
+                  {#if field && workflow.values.has(field.path)}
                     <a
                       href={categoryUrl(field.category, `setting-${field.path}-row`)}
                       onclick={followSettingLink}
@@ -851,13 +329,13 @@
             </ul>
           {/if}
         </div>{/if}
-      {#if !settings || denied}
-        <p role="status" class="text-text-brand-muted my-2 text-sm">{statusMessage}</p>
+      {#if !settings || workflow.denied}
+        <p role="status" class="text-text-brand-muted my-2 text-sm">{workflow.statusMessage}</p>
       {/if}
     </div>
     {#if access}
-      <SettingsAccess {...access} onFinished={finishAccess} />
-    {:else if settings && !denied}
+      <SettingsAccess {...access} onFinished={(outcome) => workflow.finishAccess(outcome)} />
+    {:else if settings && !workflow.denied}
       <div class="border-border-brand-muted flex min-h-0 flex-1 flex-col lg:flex-row lg:border-t">
         <div
           role="tablist"
@@ -868,7 +346,7 @@
           {#each categories as item, index}
             {@const count = tabErrors(item).length}
             {@const unsavedCount = settings.fields.filter(
-              (field) => field.category === item && editedPaths.has(field.path),
+              (field) => field.category === item && workflow.editedPaths.has(field.path),
             ).length}
             {@const unsavedDescription = `Number of unsaved items: ${unsavedCount}`}
             <div class="relative shrink-0">
@@ -923,7 +401,7 @@
           class="flex min-h-0 min-w-0 flex-1 flex-col"
           onsubmit={(event) => {
             event.preventDefault();
-            void save();
+            void workflow.save(page.url.href);
           }}
           novalidate
         >
@@ -959,8 +437,8 @@
                       <Button
                         type="button"
                         class="bg-amber-400 text-amber-950 hover:bg-amber-300"
-                        disabled={busy}
-                        onclick={applyConfiguration}
+                        disabled={workflow.busy}
+                        onclick={() => workflow.reload()}
                       >
                         Reload configuration
                       </Button>
@@ -1011,31 +489,22 @@
                     {/if}
                     <div>
                       {#each group.fields as field (field.path)}
-                        {@const active = values.get(field.path)}
+                        {@const active = workflow.values.get(field.path)}
                         {@const pending = pendingChanges.get(field.path)}
-                        {@const available = !draftSettings.unavailable.has(field.path)}
+                        {@const available = !workflow.draft.unavailable.has(field.path)}
                         {@const pendingAvailable = !pendingSettings.unavailable.has(field.path)}
                         {#if active}<SettingsField
                             {field}
                             {active}
                             {available}
-                            isAvailable={draftSettings.isAvailable}
-                            inputEdit={edits[field.path]}
-                            edit={draftSettings.edits[field.path] ??
-                              (conflicts[field.path] ? edits[field.path] : undefined)}
-                            conflict={conflicts[field.path]}
-                            errors={errors
-                              .filter((error) => error.path === field.path)
-                              .map((error) => error.message)}
-                            disabled={busy}
-                            {editor}
-                            {removal}
-                            blocked={needsReload || !!settings.pending}
-                            onEditor={changeEditor}
-                            onDone={(value) => finishItem(field.path, value)}
-                            onRemove={(value, previous) => removeItem(field.path, value, previous)}
-                            onUndoRemoval={undoRemoval}
-                            onEdit={(edit) => update(field.path, edit)}
+                            isAvailable={workflow.draft.isAvailable}
+                            {...workflow.fieldState(field.path)}
+                            onEditor={(item) => workflow.changeEditor(item)}
+                            onDone={(value) => workflow.finishItem(field.path, value)}
+                            onRemove={(value, previous) =>
+                              workflow.removeItem(field.path, value, previous)}
+                            onUndoRemoval={() => workflow.undoRemoval()}
+                            onEdit={(edit) => workflow.update(field.path, edit)}
                           />{/if}
                         {#if pending}
                           <SettingsField
@@ -1057,7 +526,7 @@
           <div
             role="group"
             aria-label="Settings actions"
-            class="shrink-0 border-t px-4 py-3 md:px-6 {dirty
+            class="shrink-0 border-t px-4 py-3 md:px-6 {workflow.dirty
               ? 'border-nogon-indigo/50 bg-nogon-indigo/5'
               : 'border-border-brand-muted bg-page-bg'}"
           >
@@ -1067,16 +536,16 @@
               <div class="min-w-0 sm:flex-1">
                 {#if editor}
                   <p class="text-text-brand text-sm">
-                    {visibleEditor
+                    {workflow.visibleEditor
                       ? 'Finish or cancel the open item before saving.'
                       : 'This unfinished item is hidden. Restore its prerequisite to keep editing, or cancel the item to edit another. Saving discards the unfinished item.'}
                   </p>
                   <div class="flex flex-wrap gap-2">
-                    {#if visibleEditor}<Button
+                    {#if workflow.visibleEditor}<Button
                         type="button"
                         variant="link"
                         size="sm"
-                        disabled={busy}
+                        disabled={workflow.busy}
                         onclick={async () => {
                           if (!editor) return;
                           selectCategory(editor.path.split('.')[0]);
@@ -1092,15 +561,15 @@
                       type="button"
                       variant="link"
                       size="sm"
-                      disabled={busy}
-                      onclick={() => changeEditor(null)}
+                      disabled={workflow.busy}
+                      onclick={() => workflow.changeEditor(null)}
                     >
                       Cancel edit
                     </Button>
                   </div>
                 {/if}
                 <div aria-live="polite" aria-atomic="true" class="text-sm">
-                  {#if dirty}
+                  {#if workflow.dirty}
                     <button
                       type="button"
                       aria-expanded={summaryOpen}
@@ -1120,17 +589,19 @@
                 </div>
                 <p
                   role="status"
-                  class="text-text-brand-muted text-xs break-words {statusMessage ? 'mt-1' : ''}"
+                  class="text-text-brand-muted text-xs break-words {workflow.statusMessage
+                    ? 'mt-1'
+                    : ''}"
                 >
-                  {statusMessage}
+                  {workflow.statusMessage}
                 </p>
               </div>
               <div class="flex flex-wrap items-center justify-end gap-2 sm:shrink-0">
                 <Button
                   type="button"
                   variant="ghost"
-                  disabled={busy || !dirty}
-                  onclick={discard}
+                  disabled={workflow.busy || !workflow.dirty}
+                  onclick={() => workflow.discard()}
                   class="text-text-brand-secondary px-2 sm:px-3"
                 >
                   Discard changes
@@ -1138,19 +609,14 @@
                 <Button
                   id="save-settings"
                   type="submit"
-                  disabled={busy ||
-                    !dirty ||
-                    !!visibleEditor ||
-                    needsReload ||
-                    !!settings.pending ||
-                    conflictCount > 0}
+                  disabled={!workflow.canSave}
                   class="px-2 sm:px-4"
                 >
                   Save and apply
                 </Button>
               </div>
             </div>
-            {#if dirty}
+            {#if workflow.dirty}
               <section
                 id="settings-draft-summary"
                 aria-label="Draft changes"
@@ -1158,15 +624,15 @@
                 class="border-border-brand-muted mt-2 max-h-[30dvh] w-full max-w-5xl overflow-y-auto overscroll-contain border-t py-2 text-sm [overflow-wrap:anywhere]"
               >
                 {#if summaryOpen}
-                  {#if draftRows.some(({ edit }) => edit)}
+                  {#if workflow.draftRows.some(({ edit }) => edit)}
                     <p class="mb-1 font-medium">
-                      {uninterruptedDraft
+                      {workflow.uninterruptedDraft
                         ? 'Service will stay available while saving.'
                         : 'Saving may briefly interrupt service.'}
                     </p>
                   {/if}
                   <ul class="divide-border-brand-muted divide-y">
-                    {#each draftRows as { path, field, active, edit } (path)}
+                    {#each workflow.draftRows as { path, field, active, edit } (path)}
                       <li class="space-y-1 py-2">
                         <div class="font-medium">
                           {#if field}
@@ -1197,13 +663,18 @@
                             {#if edit}
                               <dt class="text-text-brand-muted">Proposed</dt>
                               <dd class="whitespace-pre-wrap">
-                                {describeDraftValue(field, active, edit, !!conflicts[path])}
+                                {describeDraftValue(
+                                  field,
+                                  active,
+                                  edit,
+                                  !!workflow.conflicts[path],
+                                )}
                               </dd>
                             {/if}
                           </dl>
                         {/if}
-                        {#if conflicts[path]}<p>{conflicts[path]}</p>{/if}
-                        {#if visibleEditor?.path === path}<p>
+                        {#if workflow.conflicts[path]}<p>{workflow.conflicts[path]}</p>{/if}
+                        {#if workflow.visibleEditor?.path === path}<p>
                             Unfinished item. Finish editing to include it in the draft.
                           </p>{/if}
                       </li>
@@ -1222,7 +693,7 @@
 <Dialog.Root
   open={review !== null}
   onOpenChange={(open) => {
-    if (!open) cancelReview();
+    if (!open) workflow.cancelReview();
   }}
 >
   <Dialog.Content
@@ -1265,10 +736,15 @@
       {/if}
     {/if}
     <Dialog.Footer>
-      <Button id="cancel-sensitive-settings" type="button" variant="outline" onclick={cancelReview}>
+      <Button
+        id="cancel-sensitive-settings"
+        type="button"
+        variant="outline"
+        onclick={() => workflow.cancelReview()}
+      >
         Cancel
       </Button>
-      <Button type="button" onclick={() => activeSave?.confirm(currentDraft())}>
+      <Button type="button" onclick={() => workflow.confirmReview()}>
         Confirm sensitive changes
       </Button>
     </Dialog.Footer>

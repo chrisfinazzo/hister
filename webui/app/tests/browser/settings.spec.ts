@@ -3814,6 +3814,49 @@ test('discarding a stale draft preserves the reload requirement without claiming
   await expect(save).toBeEnabled();
 });
 
+test('a confirmed save followed by a failed read blocks new saves until refresh', async ({
+  page,
+}) => {
+  const { state } = await settingsAPI(page);
+  const applications: SettingsDraft[] = [];
+  await page.route('**/api/settings/apply', (route) => {
+    const draft: SettingsDraft = route.request().postDataJSON();
+    applications.push(draft);
+    state.revision = `revision-${applications.length + 1}`;
+    for (const edit of draft.edits) {
+      if (edit.action === 'set')
+        state.values.find((field) => field.path === edit.path)!.value = edit.value;
+    }
+    return route.fulfill({ json: { saved: true } });
+  });
+  await page.goto('/settings');
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  const save = page.getByRole('button', { name: 'Save and apply', exact: true });
+  await title.fill('Saved title');
+  await page.route('**/api/settings', (route) => route.fulfill({ status: 500 }), { times: 1 });
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('Settings were saved');
+  await expect(page.getByText('No unsaved changes')).toBeVisible();
+  await expect(notifications(page)).toHaveCount(0);
+
+  await page.getByRole('textbox', { name: 'Subtitle', exact: true }).fill('Next draft');
+  await expect(save).toBeDisabled();
+  await page.getByRole('button', { name: 'Refresh settings', exact: true }).click();
+  await expect(title).toHaveValue('Saved title');
+  await save.click();
+  await expect(notifications(page)).toHaveText(['Saved “Subtitle” for this instance.']);
+  await expect(page.getByRole('textbox', { name: 'Subtitle', exact: true })).toHaveValue(
+    'Next draft',
+  );
+  expect(applications).toEqual([
+    { revision: 'revision-1', edits: [{ path: 'app.title', action: 'set', value: 'Saved title' }] },
+    {
+      revision: 'revision-2',
+      edits: [{ path: 'app.subtitle', action: 'set', value: 'Next draft' }],
+    },
+  ]);
+});
+
 test('temporary service interruptions recover after save and refresh public configuration', async ({
   page,
 }) => {
