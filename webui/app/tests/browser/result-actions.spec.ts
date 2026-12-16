@@ -1490,6 +1490,39 @@ test('the single result dialog saves to the account and settings can restore con
   );
 });
 
+test('a rejected request to skip confirmation still asks before deleting a result', async ({
+  page,
+}) => {
+  await mockAPI(page, { config: { authMode: 'user', userId: 7, username: 'alice' } });
+  await page.route('**/api/preferences', (route) => {
+    if (route.request().method() === 'PATCH')
+      return route.fulfill({
+        status: 400,
+        json: { field: 'confirmDeleteResult', error: 'Confirmation required.' },
+      });
+    return route.fulfill({ json: { user_id: 7, revision: '0', overrides: {} } });
+  });
+  let deletions = 0;
+  await page.route('**/api/delete', (route) => {
+    deletions++;
+    return route.fulfill({ json: { deleted: 1 } });
+  });
+  await page.goto('/?q=article');
+  await page.getByRole('button', { name: 'Actions', exact: true }).click();
+  await page.getByRole('link', { name: 'My preferences', exact: true }).click();
+  const ask = page.getByRole('checkbox', { name: confirmDeleteLabel });
+  await expect(ask).toBeChecked();
+  await ask.uncheck();
+  await expect(ask).toHaveAccessibleDescription(/Confirmation required/);
+  await page.goBack();
+  await expect(page.getByRole('alert')).toContainText('Confirmation required.');
+  await openActions(page);
+  await page.getByRole('button', { name: 'Delete result', exact: true }).click();
+  const prompt = page.getByRole('dialog', { name: 'Delete result', exact: true });
+  await expect(prompt.getByRole('alert')).toContainText('Confirmation required.');
+  expect(deletions).toBe(0);
+});
+
 test('an open single result confirmation is dismissed when the account changes', async ({
   page,
 }) => {

@@ -14,13 +14,13 @@
   } = $props();
   const preferences = getPreferences();
   const label = $derived(preferenceKey && preferenceFields[preferenceKey].label);
-  const status = $derived.by(() => {
-    if (preferenceKey) return preferences.read(preferenceKey).saveStatus;
-    const status = preferences.status;
-    if (sessionOnly && (status === 'saving' || status === 'save-error' || status === 'conflict'))
-      return;
-    return status;
-  });
+  const status = $derived(
+    preferenceKey
+      ? preferences.read(preferenceKey).saveStatus
+      : sessionOnly
+        ? preferences.sessionStatus
+        : preferences.status,
+  );
   const conflicts = $derived(
     preferenceKey
       ? preferences.conflicts.filter((field) => field.key === preferenceKey)
@@ -94,7 +94,12 @@
     <p {id} role="alert" class="text-nogon-rose text-xs">
       {label ? `Could not save “${label}”.` : problem.message}
     </p>
-    <Button variant="link" size="sm" aria-describedby={id} onclick={() => preferences.retry()}>
+    <Button
+      variant="link"
+      size="sm"
+      aria-describedby={id}
+      onclick={() => preferences.retry(preferenceKey)}
+    >
       {problem.action}
     </Button>
   </div>

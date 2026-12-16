@@ -69,15 +69,15 @@ class Preferences {
     return preferenceKeys.every((key) => this.browser.read(key)?.temporary) ? 'tab' : 'browser';
   }
 
-  get status() {
+  get sessionStatus() {
     if (this.verification === 'error') return 'identity-error';
     if (this.initialConfigFailed && !this.config()) return 'config-error';
+    if (this.storage instanceof AccountPreferences) return this.storage.loadStatus;
     return this.storage?.status ?? 'loading';
   }
 
-  get editable() {
-    const storage = this.storage;
-    return storage instanceof AccountPreferences ? storage.editable : storage === this.browser;
+  get status() {
+    return this.storage?.status ?? this.sessionStatus;
   }
 
   get temporary() {
@@ -101,11 +101,18 @@ class Preferences {
     } as const;
   }
 
+  /** Only a verified, settled choice can relax a privacy or confirmation safeguard. */
+  confirmedValue<K extends PreferenceKey>(key: K) {
+    if (this.sessionStatus !== 'ready') return;
+    const choice = this.read(key);
+    if (!choice.saveStatus) return choice.value;
+  }
+
   /** Keep the last value during identity checks. With requireLoaded, failed reads hide it until retry. */
   observeValue<K extends PreferenceKey>(key: K, { requireLoaded = false } = {}) {
     let applied = $state.raw<{ owner: AccountPreferences | null; value: PreferenceValue<K> }>();
     $effect.pre(() => {
-      const status = this.status;
+      const status = this.sessionStatus;
       if (
         requireLoaded &&
         (status === 'load-error' || status === 'identity-error' || status === 'config-error')
@@ -118,10 +125,15 @@ class Preferences {
     return () => (applied?.owner === this.account ? applied.value : undefined);
   }
 
+  canReset(key: PreferenceKey) {
+    const storage = this.storage;
+    return storage instanceof AccountPreferences ? storage.canEdit(key) : storage === this.browser;
+  }
+
   canEdit(key: PreferenceKey) {
     const field = preferenceFields[key];
     return (
-      this.editable &&
+      this.canReset(key) &&
       this.read(key).available &&
       (!('enabledBy' in field) || this.read(field.enabledBy).value === true)
     );
@@ -211,10 +223,10 @@ class Preferences {
     else if (isPreferenceValue(key, value)) this.set(key, value);
   }
 
-  retry() {
-    if (this.status === 'identity-error' || this.status === 'config-error')
+  retry(key?: PreferenceKey) {
+    if (this.sessionStatus === 'identity-error' || this.sessionStatus === 'config-error')
       void this.refreshIdentity();
-    else if (this.verification === 'ready') this.account?.retry();
+    else if (this.verification === 'ready') void this.account?.retry(key);
   }
 
   get conflicts() {

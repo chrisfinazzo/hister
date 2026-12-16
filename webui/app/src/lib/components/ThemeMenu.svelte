@@ -7,6 +7,7 @@
 
   const preferences = getPreferences();
   const theme = $derived(preferences.read('theme'));
+  const disabled = $derived(!preferences.canEdit('theme'));
   const themeIcons = { system: Monitor, light: Sun, dark: Moon };
 
   const themeMenuItem =
@@ -23,19 +24,16 @@
   value={theme.overridden ? theme.value : ''}
   onValueChange={(value) => preferences.select('theme', value)}
 >
-  <DropdownMenu.RadioItem class={themeMenuItem} value="" disabled={!preferences.editable}>
+  <DropdownMenu.RadioItem class={themeMenuItem} value="" {disabled}>
     Use instance default ({preferenceValueLabel('theme', theme.defaultValue)})
   </DropdownMenu.RadioItem>
   {#each preferenceFields.theme.options as option (option.value)}
     {@const Icon = themeIcons[option.value]}
-    <DropdownMenu.RadioItem
-      class={themeMenuItem}
-      value={option.value}
-      disabled={!preferences.editable}
-    >
+    <DropdownMenu.RadioItem class={themeMenuItem} value={option.value} {disabled}>
       <Icon class="size-4" />
       {option.label}
     </DropdownMenu.RadioItem>
   {/each}
 </DropdownMenu.RadioGroup>
-<PreferenceStatus preferenceKey={theme.saveStatus ? 'theme' : undefined} />
+<PreferenceStatus sessionOnly />
+<PreferenceStatus preferenceKey="theme" />

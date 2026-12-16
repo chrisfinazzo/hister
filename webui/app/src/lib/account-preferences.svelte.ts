@@ -13,11 +13,10 @@ import {
 
 type Overrides = Partial<Record<PreferenceKey, PreferenceValue>>;
 type Value = PreferenceValue | null;
-type Draft = Partial<Record<PreferenceKey, { original: Value; value: Value; rejection?: string }>>;
+type Edit = { original: Value; value: Value; rejection?: string; failed?: boolean };
+type Draft = Partial<Record<PreferenceKey, Edit>>;
 type Conflict = { key: PreferenceKey; local: Value; saved: Value };
 type Snapshot = { revision: string; overrides: Overrides };
-type Status =
-  'loading' | 'ready' | 'saving' | 'load-error' | 'save-error' | 'conflict' | 'rejected';
 
 class PreferenceFieldError extends Error {
   constructor(
@@ -44,17 +43,27 @@ function readOverrides(raw: unknown): Overrides {
 
 function compareDraft(draft: Draft, overrides: Overrides) {
   const changes: Changes = {};
+  const statuses: Partial<Record<PreferenceKey, PreferenceChoice['saveStatus']>> = {};
   const conflicts: Conflict[] = [];
   const rejections: { key: PreferenceKey; message: string }[] = [];
   for (const key of preferenceKeys) {
     const edit = draft[key];
     if (!edit) continue;
     const saved = overrides[key] ?? null;
-    if (edit.rejection) rejections.push({ key, message: edit.rejection });
-    else if (saved === edit.original) changes[key] = edit.value;
-    else conflicts.push({ key, local: edit.value, saved });
+    if (edit.rejection) {
+      statuses[key] = 'rejected';
+      rejections.push({ key, message: edit.rejection });
+    } else if (saved !== edit.original) {
+      statuses[key] = 'conflict';
+      conflicts.push({ key, local: edit.value, saved });
+    } else if (edit.failed) {
+      statuses[key] = 'save-error';
+    } else {
+      statuses[key] = 'saving';
+      changes[key] = edit.value;
+    }
   }
-  return { changes, conflicts, rejections };
+  return { changes, statuses, conflicts, rejections };
 }
 
 function confirms(snapshot: Snapshot, changes: Changes) {
@@ -65,7 +74,7 @@ function confirms(snapshot: Snapshot, changes: Changes) {
 
 /** Each account owns its snapshot, pending edits and requests until the identity changes. */
 export class AccountPreferences {
-  status = $state<Status>('loading');
+  loadStatus = $state<'loading' | 'ready' | 'load-error'>('loading');
   private snapshot = $state.raw<Snapshot | null>(null);
   private draft = $state.raw<Draft>({});
   private comparison = $derived(compareDraft(this.draft, this.snapshot?.overrides ?? {}));
@@ -124,27 +133,36 @@ export class AccountPreferences {
     return this.comparison.rejections;
   }
 
-  get editable() {
-    return this.status === 'ready' || this.status === 'saving' || this.status === 'rejected';
+  get status() {
+    if (this.loadStatus !== 'ready') return this.loadStatus;
+    const statuses = Object.values(this.comparison.statuses);
+    if (statuses.includes('saving')) return 'saving';
+    if (statuses.includes('save-error')) return 'save-error';
+    if (this.conflicts.length) return 'conflict';
+    return this.rejections.length ? 'rejected' : 'ready';
+  }
+
+  canEdit(key: PreferenceKey) {
+    const status = this.comparison.statuses[key];
+    return this.loadStatus === 'ready' && status !== 'save-error' && status !== 'conflict';
   }
 
   read(key: PreferenceKey): PreferenceChoice {
     const edit = this.draft[key];
     if (!edit) return { value: this.snapshot?.overrides[key], temporary: false };
-    let saveStatus: PreferenceChoice['saveStatus'] = 'saving';
-    if (edit.rejection) saveStatus = 'rejected';
-    else if (this.status === 'save-error' || this.status === 'conflict') {
-      saveStatus = this.conflicts.some((field) => field.key === key) ? 'conflict' : 'save-error';
-    }
-    return { value: edit.value ?? undefined, temporary: false, saveStatus };
+    return {
+      value: edit.value ?? undefined,
+      temporary: false,
+      saveStatus: this.comparison.statuses[key],
+    };
   }
 
   writeChanges(changes: Changes) {
-    if (!this.snapshot || this.paused || !this.editable) return;
+    if (!this.snapshot || this.paused) return;
     const draft = { ...this.draft };
     for (const key of preferenceKeys) {
       const value = changes[key];
-      if (value === undefined) continue;
+      if (value === undefined || !this.canEdit(key)) continue;
       const previous = draft[key];
       const original = previous ? previous.original : (this.snapshot.overrides[key] ?? null);
       draft[key] = { original, value };
@@ -155,12 +173,12 @@ export class AccountPreferences {
 
   resolve(key: PreferenceKey, keepLocal: boolean) {
     const conflict = this.conflicts.find((field) => field.key === key);
-    if (!conflict || this.running || this.paused) return;
+    if (!conflict || this.paused || this.loadStatus !== 'ready') return;
     const remaining = { ...this.draft };
     if (keepLocal) remaining[key] = { original: conflict.saved, value: conflict.local };
     else delete remaining[key];
     this.draft = remaining;
-    void this.sync(this.status === 'save-error');
+    void this.sync(false);
   }
 
   discard(key: PreferenceKey) {
@@ -168,7 +186,6 @@ export class AccountPreferences {
     const remaining = { ...this.draft };
     delete remaining[key];
     this.draft = remaining;
-    if (this.status === 'rejected' && !this.rejections.length) this.status = 'ready';
   }
 
   private accept(snapshot: Snapshot) {
@@ -195,7 +212,6 @@ export class AccountPreferences {
   }
 
   private async saveBatch(revision: string, changes: Changes) {
-    this.status = 'saving';
     this.sent = changes;
     let stale = false;
     try {
@@ -225,6 +241,17 @@ export class AccountPreferences {
     return stale ? 'stale' : 'unconfirmed';
   }
 
+  // Keep failed values out of later patches until a retry checks the latest snapshot.
+  private markFailed(changes: Changes) {
+    const draft = { ...this.draft };
+    for (const key of preferenceKeys) {
+      const edit = draft[key];
+      if (edit && changes[key] === edit.value && this.comparison.statuses[key] === 'saving')
+        draft[key] = { ...edit, failed: true };
+    }
+    this.draft = draft;
+  }
+
   private async saveChanges() {
     let rebased = false;
     while (!this.paused && !this.refreshQueued && this.snapshot) {
@@ -233,8 +260,8 @@ export class AccountPreferences {
       const result = await this.saveBatch(this.snapshot.revision, changes);
       if (result === 'confirmed' || result === 'rejected') continue;
       // Reapply independent edits once. A continuously changing account can be retried by the user.
-      if (result !== 'stale' || rebased) return;
-      rebased = true;
+      if (result === 'stale' && !rebased) rebased = true;
+      else if (!this.paused && !this.refreshQueued) this.markFailed(changes);
     }
   }
 
@@ -247,19 +274,15 @@ export class AccountPreferences {
     this.running = true;
     try {
       if (readFirst) {
-        this.status = 'loading';
         this.accept(await this.request());
+        if (!this.paused && !this.refreshQueued) this.loadStatus = 'ready';
       }
       await this.saveChanges();
-      if (Object.keys(this.comparison.changes).length) this.status = 'save-error';
-      else if (this.conflicts.length) this.status = 'conflict';
-      else this.status = this.rejections.length ? 'rejected' : 'ready';
     } catch {
-      if (!this.lifetime.signal.aborted)
-        this.status =
-          Object.keys(this.comparison.changes).length || this.conflicts.length
-            ? 'save-error'
-            : 'load-error';
+      if (!this.lifetime.signal.aborted) {
+        this.loadStatus = 'load-error';
+        this.markFailed(this.comparison.changes);
+      }
     } finally {
       this.running = false;
       if (this.refreshQueued) {
@@ -275,11 +298,19 @@ export class AccountPreferences {
 
   load() {
     this.paused = false;
-    return this.sync(true);
+    this.loadStatus = 'loading';
+    return this.retry();
   }
 
-  retry() {
-    if (this.status === 'load-error' || this.status === 'save-error') void this.sync(true);
+  retry(key?: PreferenceKey) {
+    if (this.loadStatus === 'load-error') this.loadStatus = 'loading';
+    const draft = { ...this.draft };
+    for (const field of preferenceKeys) {
+      const edit = draft[field];
+      if (edit?.failed && (!key || field === key)) draft[field] = { ...edit, failed: false };
+    }
+    this.draft = draft;
+    return this.sync(true);
   }
 
   close() {

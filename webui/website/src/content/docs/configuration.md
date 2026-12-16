@@ -850,9 +850,9 @@ If the file lists a setting twice, Nogon names it before opening the preview. Ke
 
 If browser storage fills up during import, the preview lists which choices apply only to this tab. Free up space and choose **Retry saving** to keep those choices after reload.
 
-Account preferences refresh when you return to a tab. Edits to different preferences merge automatically. If two tabs change the same preference, choose **Keep my choice** or **Use saved choice**. If a save is interrupted, **Retry save** checks what Nogon already saved before sending any remaining changes.
+Account preferences refresh when you return to a tab. Edits to different preferences merge automatically. If two tabs change the same preference, choose **Keep my choice** or **Use saved choice**. You can keep editing other preferences while you decide.
 
-If the server rejects a preference, the reason appears beside it. Choose a different value or select **Discard change** to restore the saved choice. You can keep editing other preferences.
+If a save is interrupted, choose **Retry save** beside the affected preference. Nogon checks whether that choice was already saved before sending it again. If the server rejects a choice, the reason appears beside it. Choose a different value or select **Discard change** to restore the saved choice.
 
 ### Instance settings
 

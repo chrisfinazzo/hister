@@ -32,7 +32,7 @@
     title: string;
   }) {
     if (typeof id !== 'string' || !id || !canDeleteDocumentByID($publicConfig)) return;
-    if (canRememberDeleteChoice && !preferences.read('confirmDeleteResult').value) {
+    if (preferences.confirmedValue('confirmDeleteResult') === false) {
       onDelete(id);
       return;
     }
@@ -103,11 +103,8 @@
         />
         <span class="font-inter text-text-brand-secondary text-sm">Don't ask again</span>
       </label>
-      <PreferenceStatus
-        preferenceKey={preferences.read('confirmDeleteResult').saveStatus
-          ? 'confirmDeleteResult'
-          : undefined}
-      />
+      <PreferenceStatus sessionOnly />
+      <PreferenceStatus preferenceKey="confirmDeleteResult" />
     </div>
     <div class="border-border-brand-muted flex shrink-0 justify-end gap-2 border-t-[3px] px-5 py-3">
       <Button

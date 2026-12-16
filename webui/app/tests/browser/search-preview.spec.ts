@@ -866,6 +866,64 @@ async function mockAccountChoices(page: Page, overrides: Record<string, boolean>
 
 const previewAccount = { authMode: 'user', userId: 7, username: 'alice' };
 
+test('approved remote images stay loaded when saving document details fails', async ({
+  page,
+  isMobile,
+}) => {
+  await mockAPI(page, { config: previewAccount });
+  await mockAccountChoices(page, { expandDocumentDetails: true });
+  const approve = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/preferences', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    if ('blockRemotePreviewImages' in route.request().postDataJSON().changes) {
+      await approve.promise;
+      return route.fallback();
+    }
+    await release.promise;
+    return route.fulfill({ status: 503 });
+  });
+  let requests = 0;
+  await page.route('https://images.example/photo', (route) => {
+    requests++;
+    return route.fulfill({ contentType: 'image/gif', body: Buffer.from(previewGIF, 'base64') });
+  });
+  await page.route('**/api/preview?*', (route) =>
+    route.fulfill({
+      json: {
+        ...preview,
+        content: '<img alt="Archived photo" src="https://images.example/photo">',
+      },
+    }),
+  );
+  await page.goto('/?q=article');
+  await page.getByRole('button', { name: 'Actions', exact: true }).click();
+  await page.getByRole('link', { name: 'My preferences', exact: true }).click();
+  try {
+    const block = page.getByRole('checkbox', { name: 'Block remote preview images' });
+    await block.uncheck();
+    await expect(block).toHaveAccessibleDescription(/Saving/);
+    await page.goBack();
+    if (isMobile) await page.getByRole('link', { name: 'Preview', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Load remote images' })).toBeVisible();
+    expect(requests).toBe(0);
+  } finally {
+    approve.resolve();
+  }
+  const image = page.getByAltText('Archived photo');
+  await expect(image).toHaveJSProperty('naturalWidth', 1);
+  try {
+    await page.getByRole('button', { name: 'Hide document details' }).click();
+    await expect(page.getByText('Saving “Expand document details”…')).toBeVisible();
+    await expect(image).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  await expect(page.getByText('Could not save “Expand document details”.')).toBeVisible();
+  await expect(image).toBeVisible();
+  expect(requests).toBe(1);
+});
+
 test('document details share the account choice in the panel, fullscreen and My preferences', async ({
   page,
   isMobile,

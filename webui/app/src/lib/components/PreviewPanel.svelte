@@ -91,9 +91,7 @@
   let showEmbeddedVideos = $state(false);
   const preferences = getPreferences();
   const pendingImages = new SvelteSet<() => void>();
-  const allowImages = $derived(
-    preferences.status === 'ready' && !preferences.read('blockRemotePreviewImages').value,
-  );
+  const allowImages = $derived(preferences.confirmedValue('blockRemotePreviewImages') === false);
   let thumbnailAllowed = $state(false);
   const thumbnailBlocked = $derived(
     !allowImages &&

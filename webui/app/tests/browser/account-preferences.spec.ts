@@ -78,12 +78,80 @@ async function failFirstSave(page: Page) {
         await release.promise;
         return route.fulfill({ status: 503 });
       }
-      overrides = changes;
+      overrides = { ...overrides, ...changes };
     }
     return route.fulfill({ json: { user_id: 7, revision: String(patches.length), overrides } });
   });
   return { release, patches };
 }
+
+test('the theme menu stays usable while another preference saves or awaits retry', async ({
+  page,
+}) => {
+  await mockAPI(page, { config: alice });
+  const { release, patches } = await failFirstSave(page);
+  await page.goto('/preferences');
+  const numbers = page.getByRole('checkbox', { name: 'Show line numbers' });
+  const openMenu = page.getByRole('button', { name: 'Open navigation menu' });
+  const menu = page.getByRole('menu');
+  try {
+    await numbers.check();
+    await expect(numbers).toHaveAccessibleDescription(/Saving/);
+    await openMenu.click();
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole('status')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  } finally {
+    release.resolve();
+  }
+  await expect(numbers).toHaveAccessibleDescription(/Could not save/);
+  await openMenu.click();
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Retry save' })).toHaveCount(0);
+  await menu.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
+  await expect(page.getByText('Saved “Theme” to your account.')).toBeVisible();
+  await expect(numbers).toHaveAccessibleDescription(/Could not save/);
+  expect(patches).toEqual([{ showLineNumbers: true }, { theme: 'dark' }]);
+  await page.getByRole('button', { name: 'Retry save' }).click();
+  await expect(numbers).toBeEnabled();
+  await expect(numbers).not.toHaveAccessibleDescription(/Saving|Could not save/);
+  expect(patches[2]).toEqual({ showLineNumbers: true });
+  await page.reload();
+  await expect(numbers).toBeChecked();
+  await expect(page.getByRole('combobox', { name: 'Theme' })).toHaveValue('dark');
+});
+
+test('retrying one preference from a failed import leaves the other change pending', async ({
+  page,
+}) => {
+  await mockAPI(page, { config: alice });
+  const { release, patches } = await failFirstSave(page);
+  release.resolve();
+  await page.goto('/preferences');
+  await choosePreferenceFile(page, importChoices({ showLineNumbers: true, theme: 'dark' }));
+  await page.getByRole('button', { name: 'Apply selected preferences' }).click();
+  const retry = page.getByRole('button', { name: 'Retry save' });
+  await expect(retry).toHaveCount(2);
+  const previews = page.getByRole('region', { name: 'Previews', exact: true });
+  await previews.getByRole('button', { name: 'Retry save' }).click();
+  await expect(page.getByText('Saved “Show line numbers” to your account.')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Theme' })).toHaveAccessibleDescription(
+    /Could not save/,
+  );
+  await expect(
+    page.getByRole('button', { name: 'Export preferences', exact: true }),
+  ).toBeDisabled();
+  await retry.click();
+  expect((await exportedPreferences(page)).overrides).toEqual({
+    showLineNumbers: true,
+    theme: 'dark',
+  });
+  expect(patches).toEqual([
+    { showLineNumbers: true, theme: 'dark' },
+    { showLineNumbers: true },
+    { theme: 'dark' },
+  ]);
+});
 
 for (const surface of ['code preview', 'My preferences'] as const) {
   test(`${surface} shows a pending or failed save beside the edited code display option`, async ({
@@ -2352,16 +2420,22 @@ test('an independent queued edit saves while a conflicting choice awaits a decis
   }
   const conflict = page.getByRole('group', { name: 'Theme conflict' });
   await expect(conflict.getByRole('definition')).toHaveText(['Light', 'Dark']);
-  expect(saved.overrides).toEqual({ theme: 'dark', showSuggestions: true });
+  await expect.poll(() => saved.overrides).toEqual({ theme: 'dark', showSuggestions: true });
   expect(attempted[1]).toEqual({ revision: 'remote', changes: { showSuggestions: true } });
+  await expect(theme).toBeDisabled();
+  const suggestions = page.getByRole('checkbox', { name: 'Show suggestions' });
+  await expect(suggestions).toBeEnabled();
+  await suggestions.uncheck();
+  await expect.poll(() => saved.overrides).toEqual({ theme: 'dark', showSuggestions: false });
+  await expect(conflict).toBeVisible();
   // The saved choice can change again while the user is deciding.
-  saved = snapshot('third', { showSuggestions: true });
+  saved = snapshot('third', { showSuggestions: false });
   await conflict.getByRole('button', { name: 'Keep my choice' }).click();
   await expect(conflict.getByRole('definition')).toHaveText(['Light', 'Use instance default']);
   await conflict.getByRole('button', { name: 'Use saved choice' }).click();
   await expect(theme).toHaveValue('');
   await expect(theme).toBeEnabled();
-  expect(attempted).toHaveLength(3);
+  expect(attempted).toHaveLength(4);
 });
 
 test('a visible tab keeps its painted theme until the refreshed account choice arrives', async ({

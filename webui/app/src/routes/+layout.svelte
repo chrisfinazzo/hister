@@ -51,7 +51,7 @@
   });
 
   $effect(() => {
-    if (!config || preferences.status === 'loading') return;
+    if (!config || preferences.sessionStatus === 'loading') return;
     const theme = preferences.read('theme').value;
     color = theme === 'system' ? (systemPrefersMode.current ?? 'light') : theme;
     document.documentElement.classList.toggle('dark', color === 'dark');

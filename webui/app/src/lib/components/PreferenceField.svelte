@@ -133,7 +133,7 @@
   <Button
     variant="link"
     size="sm"
-    disabled={!preferences.editable}
+    disabled={!preferences.canReset(preferenceKey)}
     aria-label={`Use default for ${field.label}`}
     aria-describedby={describedBy}
     onclick={() => preferences.reset(preferenceKey)}

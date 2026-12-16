@@ -215,7 +215,9 @@
   const preferences = getPreferences();
   const resultLinks = new ResultLinks();
   const suggestionsPreference = $derived(preferences.read('showSuggestions'));
-  const showSuggestions = $derived(preferences.status !== 'loading' && suggestionsPreference.value);
+  const showSuggestions = $derived(
+    preferences.sessionStatus !== 'loading' && suggestionsPreference.value,
+  );
 
   const previewState = new PreviewState({
     panelPreference: 'openSearchPanel',
@@ -1010,7 +1012,7 @@
   let appliedSnippetDefault = $state(false);
   $effect(() => {
     // Keep excerpts in place while a returning tab verifies the current account.
-    if (preferences.status === 'loading') return;
+    if (preferences.sessionStatus === 'loading') return;
     const expanded = preferences.read('expandSnippets').value;
     if (expanded === appliedSnippetDefault) return;
     appliedSnippetDefault = expanded;
