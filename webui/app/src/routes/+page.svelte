@@ -89,6 +89,7 @@
     Star,
     Pin,
     PinOff,
+    Pencil,
     Globe,
     Eye,
     Trash2,
@@ -255,6 +256,8 @@
 
   let recentItems = $state.raw<HistoryItem[]>([]);
   const recentSearches = $derived(recentItems.map((item) => item.query));
+  let editingRecents = $state(false);
+  let editRecentsButton: HTMLButtonElement | undefined = $state();
   let dismissed = $state.raw<string[]>([]);
   let pinnedSearches = $state.raw<string[]>([]);
   const homeScope = $derived.by(() => {
@@ -451,6 +454,10 @@
   const isSearching = $derived(
     (query.length > 0 && (!isComposing || !compositionStartedOnHome)) || resultsShown,
   );
+
+  $effect(() => {
+    if (isSearching || !recentUnpinnedSearches.length) editingRecents = false;
+  });
 
   let tipWasSearching = false;
   $effect(() => {
@@ -1328,6 +1335,12 @@
         e.preventDefault();
         return;
       }
+      if (editingRecents) {
+        e.preventDefault();
+        editingRecents = false;
+        editRecentsButton?.focus();
+        return;
+      }
       if (isSearching) {
         query = '';
         resultsShown = false;
@@ -1339,6 +1352,21 @@
   function clickChip(q: string) {
     query = q;
     inputEl?.focus();
+  }
+
+  async function updateHomeSearch(
+    event: MouseEvent,
+    search: string,
+    action: 'pin' | 'unpin' | 'dismiss',
+  ) {
+    if (action === 'dismiss') dismissSearch(search);
+    else setSearchPinned(search, action === 'pin');
+
+    // Keyboard activation removes the focused button along with its query.
+    if (event.detail === 0) {
+      await tick();
+      (editRecentsButton ?? inputEl)?.focus();
+    }
   }
 
   function loadPinnedSearches() {
@@ -2831,78 +2859,115 @@
       {/each}
     </div>
 
-    {#snippet homeSearches(searches: string[], pinned: boolean)}
-      {#if searches.length > 0}
-        {@const title = pinned ? 'Pinned searches' : 'Recent searches'}
-        {@const titleId = pinned ? 'pinned-searches-title' : 'recent-searches-title'}
-        {@const Icon = pinned ? Pin : History}
-        {@const PinAction = pinned ? PinOff : Pin}
-        <section
-          class="home-recents flex w-full max-w-[900px] shrink-0 flex-col gap-2"
-          aria-labelledby={titleId}
-        >
-          <div class="flex items-center justify-between gap-2">
-            <h2
-              id={titleId}
-              class="font-inter flex items-center gap-2 {pinned
-                ? 'text-text-brand text-base font-bold'
-                : 'text-text-brand-secondary text-sm font-semibold'}"
-            >
-              <Icon class={pinned ? 'text-nogon-indigo size-4' : 'text-text-brand-muted size-4'} />
-              {title}
-            </h2>
-            {#if !pinned && config.historyEnabled}
-              <a
-                href={resolve('/history')}
-                class="text-nogon-indigo text-sm font-medium hover:underline"
-              >
-                View history
-              </a>
-            {/if}
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            {#each searches as search (search)}
-              <div
-                class="flex max-w-full min-w-0 items-stretch {pinned
-                  ? 'border-nogon-indigo bg-nogon-indigo/10 text-nogon-indigo border-2 font-semibold shadow-[2px_2px_0_var(--brutal-shadow)]'
-                  : 'border-border-brand-muted bg-muted-surface text-text-brand-secondary border font-medium'}"
-              >
-                <button
-                  type="button"
-                  class="font-inter max-w-80 min-w-0 cursor-pointer truncate px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
-                  title={search}
-                  onclick={() => clickChip(search)}
-                >
-                  {search}
-                </button>
-                <button
-                  type="button"
-                  aria-label={`${pinned ? 'Unpin' : 'Pin'} search: ${search}`}
-                  title={pinned ? 'Unpin search' : 'Pin search'}
-                  class="flex w-9 shrink-0 cursor-pointer items-center justify-center border-l border-current/20 hover:bg-black/5 dark:hover:bg-white/5"
-                  onclick={() => setSearchPinned(search, !pinned)}
-                >
-                  <PinAction class="size-3.5" />
-                </button>
-                {#if !pinned}
-                  <button
-                    type="button"
-                    aria-label={`Dismiss recent search: ${search}`}
-                    title="Dismiss from home"
-                    class="flex w-9 shrink-0 cursor-pointer items-center justify-center hover:bg-black/5 dark:hover:bg-white/5"
-                    onclick={() => dismissSearch(search)}
-                  >
-                    <X class="size-4" />
-                  </button>
-                {/if}
-              </div>
-            {/each}
-          </div>
-        </section>
-      {/if}
+    {#snippet homeQuery(search: string, classes: string)}
+      {@const field = config.search.fields.find(({ name }) => search.startsWith(name + ':'))}
+      <button
+        type="button"
+        class="flex min-h-8 min-w-0 cursor-pointer items-center text-left text-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11 {classes}"
+        aria-label={search}
+        title={search}
+        onclick={() => clickChip(search)}
+      >
+        <span class="truncate">
+          {#if field}
+            <span class="font-fira font-semibold">{field.name}:</span>{search.slice(
+              field.name.length + 1,
+            )}
+          {:else}
+            {search}
+          {/if}
+        </span>
+      </button>
     {/snippet}
-    {@render homeSearches(pinnedSearches, true)}
-    {@render homeSearches(recentUnpinnedSearches, false)}
+
+    {#if pinnedSearches.length}
+      <section
+        class="home-pinned flex w-full max-w-[900px] shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4"
+        aria-labelledby="pinned-searches-title"
+      >
+        <h2 id="pinned-searches-title" class="shrink-0 text-sm font-bold">Pinned searches</h2>
+        <div class="flex min-w-0 flex-wrap gap-3">
+          {#each pinnedSearches as search (search)}
+            <div
+              class="border-nogon-indigo bg-nogon-indigo/10 flex max-w-full min-w-0 border-2 shadow-[2px_2px_0_var(--nogon-indigo)]"
+            >
+              <button
+                type="button"
+                aria-label={`Unpin search: ${search}`}
+                title="Unpin search"
+                class="hover:bg-nogon-indigo/15 flex w-8 shrink-0 cursor-pointer items-center justify-center pointer-coarse:w-11"
+                onclick={(event) => updateHomeSearch(event, search, 'unpin')}
+              >
+                <Pin class="size-3.5" />
+              </button>
+              {@render homeQuery(search, 'max-w-80 pr-3 font-semibold hover:underline')}
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
+
+    {#if recentUnpinnedSearches.length}
+      <section
+        class="home-recents flex w-full max-w-[900px] shrink-0 flex-col gap-1"
+        aria-labelledby="recent-searches-title"
+      >
+        <div class="flex flex-wrap items-center gap-2 text-sm sm:gap-3">
+          <h2 id="recent-searches-title" class="mr-auto flex items-center gap-2 font-bold">
+            <History class="text-nogon-teal size-4" />
+            Recent searches
+          </h2>
+          <button
+            bind:this={editRecentsButton}
+            type="button"
+            class="text-text-brand-secondary flex min-h-8 min-w-11 cursor-pointer items-center justify-center gap-1.5 font-medium hover:underline pointer-coarse:min-h-11"
+            aria-expanded={editingRecents}
+            aria-controls="recent-search-list"
+            onclick={() => (editingRecents = !editingRecents)}
+          >
+            {#if editingRecents}
+              <Check class="hidden size-3.5 sm:block" /> Done
+            {:else}
+              <Pencil class="hidden size-3.5 sm:block" /> Edit
+            {/if}
+          </button>
+        </div>
+        <div
+          id="recent-search-list"
+          class={editingRecents
+            ? 'grid gap-x-7 sm:grid-cols-2'
+            : 'home-shortcuts flex flex-wrap gap-x-4 gap-y-1'}
+        >
+          {#each recentUnpinnedSearches as search (search)}
+            {#if editingRecents}
+              <div class="border-border-brand-muted flex min-h-9 min-w-0 items-stretch border-b">
+                {@render homeQuery(search, 'flex-1 pr-2 font-medium hover:underline')}
+                <button
+                  type="button"
+                  aria-label={`Pin search: ${search}`}
+                  title="Pin search"
+                  class="text-text-brand-secondary hover:text-nogon-indigo hover:bg-nogon-indigo/10 flex w-8 shrink-0 cursor-pointer items-center justify-center pointer-coarse:w-11"
+                  onclick={(event) => updateHomeSearch(event, search, 'pin')}
+                >
+                  <Pin class="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Dismiss recent search: ${search}`}
+                  title="Dismiss from home"
+                  class="text-text-brand-secondary hover:text-nogon-rose hover:bg-nogon-rose/10 flex w-8 shrink-0 cursor-pointer items-center justify-center pointer-coarse:w-11"
+                  onclick={(event) => updateHomeSearch(event, search, 'dismiss')}
+                >
+                  <X class="size-4" />
+                </button>
+              </div>
+            {:else}
+              {@render homeQuery(search, 'max-w-80 justify-center px-0.5 font-medium')}
+            {/if}
+          {/each}
+        </div>
+      </section>
+    {/if}
 
     {#if statsLoaded && statsAvailable && historyCount === 0 && config.canWrite}
       <section
@@ -3089,6 +3154,25 @@
     .home-tip {
       display: none;
     }
+  }
+
+  .home-pinned > div {
+    color: color-mix(in srgb, var(--nogon-indigo) 55%, var(--text-primary-brand));
+  }
+
+  .home-recents .font-fira {
+    color: var(--nogon-teal);
+  }
+
+  .home-shortcuts button > span {
+    --highlight: color-mix(in srgb, var(--nogon-teal) 23%, transparent);
+    padding: 0 0.1rem;
+    background: linear-gradient(to top, var(--highlight) 0.3rem, transparent 0.3rem);
+  }
+
+  .home-shortcuts button:is(:hover, :focus-visible) > span {
+    background: var(--highlight);
+    box-shadow: 0 2px var(--nogon-teal);
   }
 
   .home-stat-pill {

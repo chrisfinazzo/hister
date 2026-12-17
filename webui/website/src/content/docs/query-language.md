@@ -19,7 +19,9 @@ This searches for "nogon" in the title, text content, URL, and domain of all ind
 
 ## Pinned Searches
 
-Choose **Actions** → **Pin search** to keep a query with its filters and sort order. You can also use the pin button beside a recent search on the home page.
+Choose **Actions** → **Pin search** to keep a query with its filters and sort order.
+
+On the home page, choose **Edit** beside **Recent searches**. Use the pin button to save a search or **×** to hide it from the home page without deleting it from history. Choose **Done** to finish.
 
 Choose a query under **Pinned searches** to run it again, or use its unpin button to remove it. Pins are saved in this browser for the current Nogon instance and account.
 

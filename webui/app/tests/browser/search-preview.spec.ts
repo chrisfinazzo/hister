@@ -1911,6 +1911,62 @@ test('a pinned search survives reload and reruns the query with its filters and 
   await expect(pinned).toHaveCount(0);
 });
 
+test('home links to history only in the primary navigation', async ({ page }) => {
+  await page.goto('/');
+  const recent = page.getByRole('region', { name: 'Recent searches' });
+  await expect(recent.getByRole('button', { name: 'svelte', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^(view )?history$/i })).toHaveCount(1);
+  const nav = page.getByRole('navigation', { name: 'Primary' });
+  await nav.getByRole('link', { name: /^history$/i }).click();
+  await expect(page).toHaveURL(/\/history$/);
+});
+
+test('recent searches only show pin and dismiss controls while editing', async ({ page }) => {
+  await page.goto('/');
+  const recent = page.getByRole('region', { name: 'Recent searches' });
+  const edit = recent.getByRole('button', { name: 'Edit', exact: true });
+  const done = recent.getByRole('button', { name: 'Done', exact: true });
+  const pin = recent.getByRole('button', { name: 'Pin search: svelte' });
+  const dismiss = recent.getByRole('button', { name: 'Dismiss recent search: golang' });
+  await expect(recent.getByRole('button', { name: 'svelte', exact: true })).toBeVisible();
+  await expect(pin).toBeHidden();
+  await expect(dismiss).toBeHidden();
+
+  await edit.press('Enter');
+  await expect(pin).toBeVisible();
+  await expect(dismiss).toBeVisible();
+  await dismiss.press('Escape');
+  await expect(edit).toBeFocused();
+  await expect(pin).toBeHidden();
+  await edit.click();
+  await done.click();
+  await expect(dismiss).toBeHidden();
+  await expect(page.getByRole('searchbox')).toHaveValue('');
+});
+
+test('long recent searches fit on home and rerun in full without keeping edit mode', async ({
+  page,
+}) => {
+  const query = 'id:"' + 'a'.repeat(120) + '"';
+  await page.route('**/api/stats', (route) =>
+    route.fulfill({ json: { doc_count: 2, recent_searches: [{ query }] } }),
+  );
+  await page.goto('/');
+  const recent = page.getByRole('region', { name: 'Recent searches' });
+  const edit = recent.getByRole('button', { name: 'Edit', exact: true });
+  const search = recent.getByRole('button', { name: query, exact: true });
+  await expect(search).toHaveText(query);
+  await expect(search).toBeInViewport({ ratio: 1 });
+  await edit.click();
+  await expect(
+    recent.getByRole('button', { name: 'Dismiss recent search: ' + query }),
+  ).toBeInViewport({ ratio: 1 });
+  await search.press('Enter');
+  await expect(page.getByRole('searchbox')).toHaveValue(query);
+  await page.getByRole('button', { name: 'Clear search', exact: true }).click();
+  await expect(edit).toBeVisible();
+});
+
 test('pinning and unpinning a recent search from home updates other open tabs', async ({
   page,
   context,
@@ -1922,6 +1978,7 @@ test('pinning and unpinning a recent search from home updates other open tabs', 
   const pinned = (tab: Page) => tab.getByRole('region', { name: 'Pinned searches' });
   const entry = { name: 'svelte', exact: true };
   await expect(recent(other).getByRole('button', entry)).toBeVisible();
+  await recent(page).getByRole('button', { name: 'Edit', exact: true }).click();
   const pin = recent(page).getByRole('button', { name: 'Pin search: svelte', exact: true });
   await expect(pin).toBeVisible();
   const search = page.getByRole('searchbox');
@@ -1929,6 +1986,7 @@ test('pinning and unpinning a recent search from home updates other open tabs', 
   await search.press('Tab');
   await expect(search).not.toBeFocused();
   await pin.press('Enter');
+  await expect(recent(page).getByRole('button', { name: 'Done', exact: true })).toBeFocused();
   for (const tab of [page, other]) {
     await expect(pinned(tab).getByRole('button', entry)).toBeVisible();
     await expect(recent(tab).getByRole('button', entry)).toHaveCount(0);
@@ -1954,6 +2012,10 @@ test('pinned searches stay with their account and instance in a shared browser',
   };
   const pinned = page.getByRole('region', { name: 'Pinned searches' });
   await home(alice);
+  await page
+    .getByRole('region', { name: 'Recent searches' })
+    .getByRole('button', { name: 'Edit', exact: true })
+    .click();
   await page.getByRole('button', { name: 'Pin search: svelte', exact: true }).click();
   await expect(pinned.getByRole('button', { name: 'svelte', exact: true })).toBeVisible();
   for (const config of [
@@ -1985,12 +2047,10 @@ test('recent searches can be dismissed from home until another visit', async ({ 
   await page.goto('/');
   const recent = page.getByRole('region', { name: 'Recent searches' });
   const search = recent.getByRole('button', { name: 'svelte', exact: true });
-  await expect(recent.getByRole('link', { name: 'View history' })).toHaveAttribute(
-    'href',
-    /history$/,
-  );
+  await recent.getByRole('button', { name: 'Edit', exact: true }).click();
   await recent.getByRole('button', { name: 'Dismiss recent search: svelte' }).click();
   await expect(search).toHaveCount(0);
+  await expect(recent.getByRole('button', { name: 'Done', exact: true })).toBeVisible();
   await page.reload();
   await expect(recent.getByRole('button', { name: 'golang', exact: true })).toBeVisible();
   await expect(search).toHaveCount(0);
