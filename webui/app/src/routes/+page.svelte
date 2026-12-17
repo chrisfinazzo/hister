@@ -2787,11 +2787,11 @@
           onselect={handleQuerySelection}
           onclick={handleQuerySelection}
           onkeydown={handleQueryInputKeydown}
-          class="font-inter text-text-brand placeholder:text-text-brand-muted h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-base font-medium shadow-none focus-visible:ring-0 md:text-2xl"
+          class="peer font-inter text-text-brand placeholder:text-text-brand-muted h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-base font-medium shadow-none focus-visible:ring-0 md:text-2xl"
         />
         {#if hotkeyByAction.focus_search_input}
           <Kbd
-            class="bg-muted-surface border-border-brand-muted font-fira text-text-brand-muted hidden border px-2 py-1 text-xs md:inline-flex"
+            class="bg-muted-surface border-border-brand-muted font-fira text-text-brand-muted hidden border px-2 py-1 text-xs peer-focus:hidden md:inline-flex"
             title="Focus search input"
           >
             {hotkeyByAction.focus_search_input}
