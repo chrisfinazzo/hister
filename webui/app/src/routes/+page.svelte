@@ -2924,22 +2924,22 @@
         aria-labelledby="recent-searches-title"
       >
         <div class="flex flex-wrap items-center gap-2 text-sm sm:gap-3">
-          <h2 id="recent-searches-title" class="mr-auto flex items-center gap-2 font-bold">
+          <h2 id="recent-searches-title" class="flex items-center gap-2 font-bold">
             <History class="text-nogon-teal size-4" />
             Recent searches
           </h2>
           <button
             bind:this={editRecentsButton}
             type="button"
-            class="text-text-brand-secondary flex min-h-8 min-w-11 cursor-pointer items-center justify-center gap-1.5 font-medium hover:underline pointer-coarse:min-h-11"
+            class="text-text-brand-muted hover:text-text-brand flex min-h-8 min-w-11 cursor-pointer items-center justify-center gap-1 text-xs font-medium hover:underline pointer-coarse:min-h-11"
             aria-expanded={editingRecents}
             aria-controls="recent-search-list"
             onclick={() => (editingRecents = !editingRecents)}
           >
             {#if editingRecents}
-              <Check class="hidden size-3.5 sm:block" /> Done
+              <Check class="hidden size-3 sm:block" /> Done
             {:else}
-              <Pencil class="hidden size-3.5 sm:block" /> Edit
+              <Pencil class="hidden size-3 sm:block" /> Edit
             {/if}
           </button>
         </div>
