@@ -292,7 +292,6 @@
 
   let heroTitleEl: HTMLElement | undefined = $state();
   let searchBoxEl: HTMLElement | undefined = $state();
-  let statsRowEl: HTMLElement | undefined = $state();
   let kbdEl: HTMLElement | null = $state(null);
 
   const querySuggestionListId = 'query-suggestions';
@@ -1866,7 +1865,7 @@
   {/if}
 {/snippet}
 
-{#snippet homeStatChip(
+{#snippet homeStatLink(
   href: string,
   colorClass: string,
   ariaLabel: string,
@@ -1875,9 +1874,10 @@
   label: string,
   searchQuery: string | null,
 )}
+  {@const formatted = count.toLocaleString()}
   <a
     {href}
-    class="home-stat-pill home-stat-link {colorClass}"
+    class="home-stat group hover:no-underline {colorClass}"
     aria-label={ariaLabel}
     onclick={(event) => {
       if (searchQuery === null) return;
@@ -1885,9 +1885,20 @@
       clickChip(searchQuery);
     }}
   >
-    <Icon class="size-3.5 md:size-4" />
-    <span class="font-outfit text-xl font-extrabold">{count}</span>
-    <span class="font-inter text-text-brand-secondary text-sm">{label}</span>
+    <span
+      class="home-stat-count font-outfit font-bold tracking-tight tabular-nums"
+      style:--characters={formatted.length}
+    >
+      {formatted}
+    </span>
+    <span class="flex items-center gap-1.5">
+      <Icon class="size-3.5" />
+      <span
+        class="font-outfit text-text-brand-secondary text-[0.7rem] font-bold tracking-[0.12em] uppercase underline-offset-4 group-hover:underline"
+      >
+        {label}
+      </span>
+    </span>
   </a>
 {/snippet}
 
@@ -3046,67 +3057,70 @@
           </a>
         </div>
       </section>
+    {:else}
+      <div
+        class="border-border-brand-muted divide-border-brand-muted grid w-full max-w-[900px] shrink-0 grid-cols-2 gap-y-4 border-t pt-4 md:flex md:justify-center md:divide-x md:pt-5"
+        aria-live="polite"
+        aria-busy={!statsLoaded}
+      >
+        {#if !statsLoaded}
+          {#each Array(!config.public || config.canWrite ? 3 : 1) as _}
+            <div class="home-stat" aria-hidden="true">
+              <span class="bg-muted-surface h-7 w-16 md:h-8"></span>
+              <span class="bg-muted-surface h-3 w-12"></span>
+            </div>
+          {/each}
+        {:else if statsAvailable}
+          {@render homeStatLink(
+            `${resolve('/')}?q=*`,
+            'text-nogon-indigo',
+            'Browse all indexed pages',
+            History,
+            displayHistoryCount,
+            'pages',
+            '*',
+          )}
+          {#if fileCount > 0}
+            {@render homeStatLink(
+              `${resolve('/')}?q=type:file`,
+              'text-nogon-amber',
+              'Browse all indexed files',
+              FileText,
+              displayFileCount,
+              'files',
+              'type:file',
+            )}
+          {/if}
+          {#if !config.public || config.canWrite}
+            {@render homeStatLink(
+              `${resolve('/rules')}#indexing-rules`,
+              'text-nogon-teal',
+              'Open indexing rules',
+              Shield,
+              displayRulesCount,
+              'rules',
+              null,
+            )}
+            {@render homeStatLink(
+              `${resolve('/rules')}#search-aliases`,
+              'text-nogon-coral',
+              'Open search aliases',
+              Link2,
+              displayAliasesCount,
+              'aliases',
+              null,
+            )}
+          {/if}
+        {:else}
+          <p
+            class="font-inter text-text-brand-muted col-span-full text-center text-sm"
+            role="status"
+          >
+            Statistics unavailable
+          </p>
+        {/if}
+      </div>
     {/if}
-    <div
-      bind:this={statsRowEl}
-      class="home-stats flex shrink-0 flex-col items-center gap-3 md:flex-row md:gap-4"
-      class:hidden={statsLoaded && statsAvailable && historyCount === 0 && config.canWrite}
-      aria-live="polite"
-      aria-busy={!statsLoaded}
-    >
-      {#if !statsLoaded}
-        {#each Array(!config.public || config.canWrite ? 3 : 1) as _}
-          <div class="home-stat-pill" aria-hidden="true">
-            <span class="bg-muted-surface size-4"></span>
-            <span class="bg-muted-surface h-5 w-10"></span>
-            <span class="bg-muted-surface h-3 w-12"></span>
-          </div>
-        {/each}
-      {:else if statsAvailable}
-        {@render homeStatChip(
-          `${resolve('/')}?q=*`,
-          'text-nogon-indigo',
-          'Browse all indexed pages',
-          History,
-          displayHistoryCount,
-          'pages',
-          '*',
-        )}
-        {#if fileCount > 0}
-          {@render homeStatChip(
-            `${resolve('/')}?q=type:file`,
-            'text-nogon-amber',
-            'Browse all indexed files',
-            FileText,
-            displayFileCount,
-            'files',
-            'type:file',
-          )}
-        {/if}
-        {#if !config.public || config.canWrite}
-          {@render homeStatChip(
-            `${resolve('/rules')}#indexing-rules`,
-            'text-nogon-teal',
-            'Open indexing rules',
-            Shield,
-            displayRulesCount,
-            'rules',
-            null,
-          )}
-          {@render homeStatChip(
-            `${resolve('/rules')}#search-aliases`,
-            'text-nogon-coral',
-            'Open search aliases',
-            Link2,
-            displayAliasesCount,
-            'aliases',
-            null,
-          )}
-        {/if}
-      {:else}
-        <p class="font-inter text-text-brand-muted text-sm" role="status">Statistics unavailable</p>
-      {/if}
-    </div>
   </div>
 {/if}
 
@@ -3175,32 +3189,39 @@
     box-shadow: 0 2px var(--nogon-teal);
   }
 
-  .home-stat-pill {
-    position: relative;
+  .home-stat {
+    container-type: inline-size;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 0.5rem;
-    overflow: hidden;
-    border: 2px solid var(--border-muted-brand);
-    background:
-      linear-gradient(90deg, color-mix(in srgb, currentColor 8%, transparent), transparent 52%),
-      var(--card-surface);
-    padding: 0.5rem 0.875rem;
-    box-shadow: 2px 2px 0 var(--brutal-shadow);
+    gap: 0.375rem;
   }
 
-  .home-stat-link {
-    cursor: pointer;
-    text-decoration: none;
-    transition:
-      box-shadow 150ms ease,
-      transform 150ms ease;
+  .home-stat:first-child:nth-last-child(odd) {
+    grid-column: 1 / -1;
   }
 
-  .home-stat-link:hover {
-    text-decoration: none;
-    transform: translate(1px, 1px);
-    box-shadow: 1px 1px 0 var(--brutal-shadow);
+  .home-stat-count {
+    --count-height: 1.875rem;
+    color: color-mix(in srgb, currentColor 67%, var(--text-primary-brand));
+    /* Fit long counts in their column without moving the label as the count animates. */
+    font-size: clamp(0.9rem, 170cqi / var(--characters), var(--count-height) * 0.9);
+    line-height: var(--count-height);
+  }
+
+  :global(.dark) .home-stat-count {
+    color: inherit;
+  }
+
+  @media (min-width: 48rem) {
+    .home-stat {
+      flex: 1;
+      max-width: 11.5rem;
+    }
+
+    .home-stat-count {
+      --count-height: 2.25rem;
+    }
   }
 
   .empty-index-action {
@@ -3221,17 +3242,6 @@
     text-decoration: none;
     transform: translate(1px, 1px);
     box-shadow: 2px 2px 0 var(--brutal-shadow);
-  }
-
-  .home-stat-pill::before {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 3px;
-    content: '';
-    background: currentColor;
-    opacity: 0.65;
   }
 
   .split-resize-handle {
@@ -3378,15 +3388,6 @@
       0 1px 0 color-mix(in srgb, white 10%, transparent) inset,
       0 0 0 1px color-mix(in srgb, white 3%, transparent),
       3px 3px 0 color-mix(in srgb, var(--nogon-indigo) 16%, var(--brutal-shadow));
-  }
-
-  :global(.dark) .home-stat-pill {
-    background:
-      linear-gradient(90deg, color-mix(in srgb, currentColor 11%, transparent), transparent 54%),
-      var(--card-surface);
-    box-shadow:
-      0 1px 0 color-mix(in srgb, white 8%, transparent) inset,
-      2px 2px 0 color-mix(in srgb, white 4%, var(--brutal-shadow));
   }
 
   :global(.dark) .results-toolbar {
