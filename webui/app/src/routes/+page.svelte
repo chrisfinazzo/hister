@@ -346,6 +346,11 @@
 
   const tips: TipPart[][] = [
     [
+      { type: 'text', value: 'Search for' },
+      { type: 'code', value: '*' },
+      { type: 'text', value: 'to browse all indexed documents' },
+    ],
+    [
       { type: 'text', value: 'Use' },
       { type: 'code', value: '"quotes"' },
       { type: 'text', value: 'to search for an exact phrase' },
@@ -359,6 +364,11 @@
       { type: 'text', value: 'Use' },
       { type: 'code', value: 'domain:example.com' },
       { type: 'text', value: 'to search within a specific domain' },
+    ],
+    [
+      { type: 'text', value: 'Use' },
+      { type: 'code', value: 'site:example.com' },
+      { type: 'text', value: 'to search a domain and its subdomains' },
     ],
     [
       { type: 'text', value: 'Use' },
@@ -383,9 +393,36 @@
       { type: 'text', value: 'to filter by document type' },
     ],
     [
+      { type: 'text', value: 'Try' },
+      { type: 'code', value: 'type:file "meeting notes"' },
+      { type: 'text', value: 'to find files containing that exact phrase' },
+    ],
+    [
       { type: 'text', value: 'Use' },
       { type: 'code', value: 'language:en' },
       { type: 'text', value: 'to filter results by language' },
+    ],
+    [
+      { type: 'text', value: 'Find documents added in the past week with' },
+      { type: 'code', value: 'added:<7d' },
+    ],
+    [
+      { type: 'text', value: 'Find pages visited at least 10 times with' },
+      { type: 'code', value: 'visits:10..' },
+    ],
+    [
+      { type: 'text', value: 'Find unlabeled documents with' },
+      { type: 'code', value: '-has:label' },
+    ],
+    [
+      { type: 'text', value: 'Add' },
+      { type: 'code', value: 'sort:date' },
+      { type: 'text', value: 'to see the most recently updated documents first' },
+    ],
+    [
+      { type: 'text', value: 'Add' },
+      { type: 'code', value: 'sort:visits' },
+      { type: 'text', value: 'to see the most visited pages first' },
     ],
     [
       { type: 'text', value: 'Press' },
@@ -408,6 +445,12 @@
       { type: 'text', value: 'Press' },
       { type: 'hotkey', action: 'open_query_in_search_engine' },
       { type: 'text', value: 'to open the query in your configured search engine' },
+    ],
+    [
+      {
+        type: 'text',
+        value: 'In search results, choose Actions → Pin search to save a query here',
+      },
     ],
     [
       { type: 'text', value: 'Define aliases in the' },
