@@ -1738,23 +1738,6 @@ func (r *Rules) Compile() error {
 	return nil
 }
 
-func (r *Rules) ResolveAliases(s string) string {
-	sp := strings.Fields(s)
-	changed := false
-	for i, ss := range sp {
-		for k, v := range r.Aliases {
-			if ss == k {
-				sp[i] = v
-				changed = true
-			}
-		}
-	}
-	if !changed {
-		return s
-	}
-	return strings.Join(sp, " ")
-}
-
 // ValidateFields reports safe, stable paths without contacting the embedding service.
 func (s SemanticSearch) ValidateFields() []FieldError {
 	var fields []FieldError

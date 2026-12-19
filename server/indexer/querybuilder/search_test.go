@@ -1,10 +1,113 @@
 package querybuilder
 
 import (
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/blevesearch/bleve/v2/search/query"
 )
+
+func TestExpandAliases(t *testing.T) {
+	aliases := map[string]string{
+		"work":      "domain:a.test OR domain:b.test",
+		"personal":  "domain:c.test",
+		"docs":      "work title:guide",
+		"go":        "(go|golang)",
+		"spaced":    "  domain:c.test ",
+		"OR":        "wrong",
+		"sort:date": "wrong",
+		"*":         "wrong",
+	}
+	idx := newRankingTestIndex(t, map[string]map[string]string{
+		"a": {"domain": "a.test", "title": "Notes on go"},
+		"b": {"domain": "b.test", "title": "Golang guide"},
+		"c": {"domain": "c.test", "title": "Personal guide"},
+	})
+	for _, tt := range []struct {
+		input string
+		want  []string
+	}{
+		{"work title:guide", []string{"b"}},
+		{"-work", []string{"c"}},
+		{"-spaced", []string{"a", "b"}},
+		{"(docs|personal)", []string{"b", "c"}},
+		{"NOT docs", []string{"a", "c"}},
+		{"go", []string{"a", "b"}},
+		{"(work OR work) -docs", []string{"a"}},
+	} {
+		expanded, err := ExpandAliases(tt.input, aliases)
+		if err != nil {
+			t.Fatalf("ExpandAliases(%q): %v", tt.input, err)
+		}
+		assertGroupMatches(t, idx, expanded, tt.want)
+	}
+	for _, literal := range []string{
+		`"my  work notes"`, `\work`, `title: work`, `title:-(work OR (personal|docs))`,
+		`metadata.author:work`, `id:work`, `url_re:work|personal`, `WORK`, `sort:date`, `*`,
+	} {
+		input := "世界  personal\t" + literal
+		if got, err := ExpandAliases(input, aliases); err != nil || got != "世界  domain:c.test\t"+literal {
+			t.Errorf("ExpandAliases(%q) = %q, %v", input, got, err)
+		}
+	}
+}
+
+func TestAliasBoundaries(t *testing.T) {
+	idx := newRankingTestIndex(t, map[string]map[string]string{
+		"a": {"title": "Article", "url": "https://a.test/docs/"},
+		"b": {"title": "Guide", "url": "https://b.test/"},
+		"c": {"title": "News", "url": "https://c.test/"},
+	})
+	aliases := map[string]string{
+		"docs":   "url_re:/docs/|/manual/",
+		"latest": "title:article OR title:guide sort:date",
+	}
+	for _, tt := range []struct {
+		input, sort string
+		want        []string
+	}{
+		{"docs|title:guide", "", []string{"a", "b"}},
+		{"latest", "date", []string{"a", "b"}},
+		{"latest sort:visits -title:article", "visits", []string{"b"}},
+		{"(latest|title:news)", "", []string{"a", "b", "c"}},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			expanded, err := ExpandAliases(tt.input, aliases)
+			if err != nil {
+				t.Fatal(err)
+			}
+			search := ParseSearch(expanded)
+			if search.Sort != tt.sort {
+				t.Errorf("sort for %q = %q, want %q", expanded, search.Sort, tt.sort)
+			}
+			assertGroupMatches(t, idx, search.QueryText(), tt.want)
+		})
+	}
+}
+
+func TestInvalidAliases(t *testing.T) {
+	aliases := map[string]string{
+		"self":   "self",
+		"first":  "second",
+		"second": "first",
+		"empty":  "  ",
+		"broken": "title:",
+		"large":  "part part",
+		"part":   strings.Repeat("x", 33000),
+	}
+	for i := range 17 {
+		aliases[fmt.Sprintf("step%d", i)] = fmt.Sprintf("step%d", i+1)
+	}
+	for _, input := range []string{"self", "first", "empty", "broken", "large", "step0"} {
+		_, err := ExpandAliases("世界 "+input+" needle", aliases)
+		var problem *QueryError
+		if !errors.As(err, &problem) || problem.Position != 4 || !strings.Contains(problem.Message, "alias") {
+			t.Errorf("expected an alias error at character 4 for %q, got %v", input, err)
+		}
+	}
+}
 
 func TestParseSearch(t *testing.T) {
 	tests := []struct {

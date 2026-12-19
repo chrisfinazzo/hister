@@ -1046,7 +1046,11 @@ func populatePriorityResultDetails(h *model.URLCount, d *document.Document) {
 
 func searchIndex(idx *indexer.Indexer, query *indexer.Query, rules *config.Rules, userID uint) (*indexer.Results, error) {
 	if rules != nil {
-		query.Text = rules.ResolveAliases(query.Text)
+		expanded, err := querybuilder.ExpandAliases(query.Text, rules.Aliases)
+		if err != nil {
+			return nil, err
+		}
+		query.Text = expanded
 	}
 	query.ScopeToUser(userID)
 	if rules != nil && rules.Priority != nil {
@@ -1281,6 +1285,24 @@ func serveUpdateLabel(c *webContext) {
 	c.JSON(map[string]any{"ok": true})
 }
 
+func (c *webContext) mutationQuery(input string) (string, bool) {
+	// Never substitute instance aliases if personal rules could not be loaded.
+	if c.Config.App.UserHandling && c.userRules == nil {
+		serve500(c)
+		return "", false
+	}
+	rules := c.effectiveRules()
+	if rules == nil {
+		return input, true
+	}
+	query, err := querybuilder.ExpandMutationAliases(input, rules.Aliases)
+	if err != nil {
+		http.Error(c.Response, err.Error(), http.StatusBadRequest)
+		return "", false
+	}
+	return query, true
+}
+
 func serveUpdateDocuments(c *webContext) {
 	var req types.UpdateDocumentsRequest
 	if !decodeRequestJSON(c, &req) {
@@ -1302,11 +1324,15 @@ func serveUpdateDocuments(c *webContext) {
 			}
 		}
 	}
+	query, ok := c.mutationQuery(req.Query)
+	if !ok {
+		return
+	}
 	var sourceUserID *uint
 	if c.Config.App.UserHandling && !c.IsAdmin {
 		sourceUserID = &c.UserID
 	}
-	result, err := c.Indexer.UpdateByQuery(req.Query, sourceUserID, req.Changes, req.DryRun)
+	result, err := c.Indexer.UpdateByQuery(query, sourceUserID, req.Changes, req.DryRun)
 	if err != nil {
 		switch {
 		case errors.Is(err, indexer.ErrEmptyFilter),
@@ -2306,6 +2332,10 @@ func serveDelete(c *webContext) {
 	if !decodeRequestJSON(c, &req) {
 		return
 	}
+	query, ok := c.mutationQuery(req.Query)
+	if !ok {
+		return
+	}
 	// Scope the entire expression, including every OR branch, to the caller.
 	var userID *uint
 	if c.Config.App.UserHandling && (!c.IsAdmin || req.OwnOnly) {
@@ -2314,9 +2344,9 @@ func serveDelete(c *webContext) {
 	var count int
 	var err error
 	if req.DryRun {
-		count, err = c.Indexer.CountByQuery(req.Query, userID)
+		count, err = c.Indexer.CountByQuery(query, userID)
 	} else {
-		count, err = c.Indexer.DeleteByQuery(req.Query, userID, model.DeleteHistoryURL)
+		count, err = c.Indexer.DeleteByQuery(query, userID, model.DeleteHistoryURL)
 	}
 	if err != nil {
 		if errors.Is(err, indexer.ErrEmptyFilter) || errors.Is(err, querybuilder.ErrInvalidQuery) {

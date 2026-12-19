@@ -17,6 +17,57 @@ import (
 	"github.com/asciimoo/nogon/server/testutil"
 )
 
+func TestDocumentMutationsUsePersonalAliases(t *testing.T) {
+	cfg, handler, idx, _ := newUserDeletionTestServer(t)
+	user := testutil.CreateUser(t, "alice")
+	cfg.Rules.Aliases["reading"] = "*"
+	if err := model.SaveUserRules(user.ID, &config.Rules{Aliases: config.Aliases{
+		"reading": "title:article OR title:manual sort:date",
+		"latest":  "sort:date",
+		"broken":  "title:",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	article := &document.Document{URL: "https://example.com/a", Title: "Article", UserID: user.ID}
+	manual := &document.Document{URL: "https://example.com/b", Title: "Manual", UserID: user.ID}
+	global := &document.Document{URL: manual.URL, Title: manual.Title}
+	for _, doc := range []*document.Document{article, manual, global} {
+		doc.Processed = true
+		if err := idx.Add(doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := func(path, query string, dryRun bool, status int, key string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"query":%q,"dry_run":%t,"changes":{"label":"selected"}}`, query, dryRun)
+		resp := testutil.ServeHTTP(t, handler, http.MethodPost, path, strings.NewReader(body), map[string]string{
+			"Authorization": "Bearer " + user.Token, "Origin": "nogon://", "Content-Type": "application/json",
+		})
+		if resp.Code != status || (key != "" && !strings.Contains(resp.Body.String(), key)) {
+			t.Errorf("%s %s: status %d, body %s, want %d containing %q", path, query, resp.Code, resp.Body, status, key)
+		}
+	}
+	for _, path := range []string{"/api/update", "/api/delete"} {
+		for _, bad := range []string{"broken article", "latest"} {
+			request(path, bad, false, http.StatusBadRequest, "")
+		}
+		request(path, "reading -title:article", true, http.StatusOK, `"matched":1`)
+	}
+	request("/api/update", "reading -title:article", false, http.StatusOK, `"updated":1`)
+	if got := idx.GetByDocID(manual.ID()); got == nil || got.Label != "selected" {
+		t.Errorf("alias update missed the manual: %+v", got)
+	}
+	request("/api/delete", "reading -title:article", false, http.StatusOK, `"deleted":1`)
+	if idx.GetByDocID(manual.ID()) != nil {
+		t.Error("alias deletion missed the manual")
+	}
+	for _, doc := range []*document.Document{article, global} {
+		if got := idx.GetByDocID(doc.ID()); got == nil || got.Label != "" {
+			t.Errorf("alias mutation affected %s", doc.ID())
+		}
+	}
+}
+
 func TestFailedRuleWritesKeepActiveRules(t *testing.T) {
 	cfg, handler := newTokenTestServer(t, false)
 	cfg.Rules.Skip.ReStrs = []string{"old-skip"}
@@ -73,6 +124,29 @@ func TestRuleEditRequiresReadableUserRules(t *testing.T) {
 	}
 	if saved.RulesJSON != invalid || len(cfg.Rules.Aliases) != 1 {
 		t.Errorf("failed edit changed user or instance rules: %q, %v", saved.RulesJSON, cfg.Rules.Aliases)
+	}
+}
+
+func TestMutationDoesNotFallBackToInstanceAliases(t *testing.T) {
+	cfg, handler, idx, user := newUserDeletionTestServer(t)
+	cfg.Rules.Aliases["instance"] = "*"
+	if err := model.DB.Model(user).Update("rules_json", "{").Error; err != nil {
+		t.Fatal(err)
+	}
+	doc := &document.Document{URL: "https://example.com/a", Title: "Article", UserID: user.ID, Processed: true}
+	if err := idx.Add(doc); err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{"Content-Type": "application/json", "X-Access-Token": user.Token, "Origin": "nogon://"}
+	for _, path := range []string{"/api/update", "/api/delete"} {
+		body := `{"query":"instance","changes":{"label":"selected"}}`
+		resp := testutil.ServeHTTP(t, handler, http.MethodPost, path, strings.NewReader(body), headers)
+		if resp.Code != http.StatusInternalServerError {
+			t.Errorf("%s used a query without readable personal rules: status %d", path, resp.Code)
+		}
+	}
+	if got := idx.GetByDocID(doc.ID()); got == nil || got.Label != "" {
+		t.Error("unreadable personal rules allowed the instance alias to change a document")
 	}
 }
 

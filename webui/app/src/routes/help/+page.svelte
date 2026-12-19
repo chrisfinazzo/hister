@@ -407,8 +407,12 @@
       <div>
         <h2 id="aliases-title" class="section-title">Search aliases</h2>
         <p class="section-intro">
-          Aliases replace a keyword with a query expression before a search runs. Define an alias on
-          the Rules page before using it.
+          Define a shortcut on the Rules page. It acts as one group, so <code>-!so</code> excludes the
+          entire match. Aliases also apply to updates and deletions.
+        </p>
+        <p class="section-intro">
+          Use <code>"go"</code> to search for the keyword itself. Quoted phrases and field values
+          such as <code>title:go</code> stay literal. Aliases can include other aliases.
         </p>
         <div class="mt-5 flex flex-wrap gap-x-5 gap-y-3">
           {#if config?.canWrite}

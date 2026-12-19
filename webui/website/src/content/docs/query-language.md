@@ -17,6 +17,11 @@ nogon
 
 This searches for "nogon" in the title, text content, URL, and domain of all indexed pages.
 
+Use [search aliases](rules#aliases) as shortcuts for whole expressions. If `work`
+means `site:example.com OR site:example.org`, then `work guide` requires `guide`
+on either site. Use `-work` to exclude both sites. The phrase `"my work notes"`
+and the field value `title:work` keep the word `work`.
+
 ## Pinned Searches
 
 Choose **Actions** → **Pin search** to keep a query with its filters and sort order.

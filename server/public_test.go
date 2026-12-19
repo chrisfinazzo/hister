@@ -296,7 +296,10 @@ func TestBasicSearchRequiresSignInOnPrivateInstances(t *testing.T) {
 func TestBasicSearchUsesReaderScopeAndAliases(t *testing.T) {
 	_, handler, idx, admin := newUserDeletionTestServer(t)
 	bob := testutil.CreateUser(t, "bob")
-	if err := model.SaveUserRules(admin.ID, &config.Rules{Aliases: config.Aliases{"shelf": "title:almanac"}}); err != nil {
+	if err := model.SaveUserRules(admin.ID, &config.Rules{Aliases: config.Aliases{
+		"shelf":   "title:almanac",
+		"reading": "title:almanac OR title:cookbook",
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, doc := range []*document.Document{
@@ -321,6 +324,9 @@ func TestBasicSearchUsesReaderScopeAndAliases(t *testing.T) {
 	}{
 		{"title:almanac", "", []string{"Town almanac"}, []string{"Coastal almanac", "Canal almanac", "Cookbook", "Private history", historyURL}},
 		{"shelf", admin.Token, []string{"Town almanac", "Coastal almanac"}, []string{"Canal almanac", "Cookbook"}},
+		{"reading coastal", admin.Token, []string{"Coastal almanac"}, []string{"Town almanac", "Cookbook", "Canal almanac"}},
+		{"-shelf", admin.Token, []string{"Cookbook"}, []string{"Town almanac", "Coastal almanac"}},
+		{"(shelf|title:cookbook)", admin.Token, []string{"Town almanac", "Coastal almanac", "Cookbook"}, []string{"Canal almanac"}},
 		{"title:almanac", bob.Token, []string{"Town almanac", "Canal almanac"}, []string{"Coastal almanac", "Cookbook", "Private history", historyURL}},
 	} {
 		headers := map[string]string{}

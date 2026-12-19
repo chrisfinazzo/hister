@@ -112,19 +112,27 @@ only after Nogon has recorded at least one change for that document.
 
 ### Aliases
 
-Aliases are query-time shortcuts: before Nogon executes a search, it replaces
-any alias keyword with its expanded form.
+Define a shortcut on the **Rules** page. Nogon expands it in searches, filters,
+updates, and deletions, including dry runs. Keywords are case sensitive.
 
 ```json
 {
   "gh": "domain:github.com",
   "local": "type:file",
-  "work": "domain:(internal.example.com|jira.example.com)"
+  "work": "domain:internal.example.com OR domain:jira.example.com",
+  "deploy": "work deployment"
 }
 ```
 
-With the `work` alias above, searching for `work deployment` is equivalent to
-`domain:(internal.example.com|jira.example.com) deployment`.
+Both `deploy` and `work deployment` require `deployment` on either work domain.
+Use `-work` to exclude both domains or `(work|gh)` to include GitHub too.
+To search for the word itself, use `"work"` or `\work`. Quoted phrases and field
+values such as `title:work` keep their original meaning.
+
+An alias can include its own word as a synonym, for example `go` can expand to
+`(go|golang)`. Circular references between aliases cause an error. A query can
+nest up to 16 aliases and use up to 64 KiB of definitions, counting repeated uses.
+Preview bulk changes with `--dry` before applying them.
 
 ## Pattern syntax
 
