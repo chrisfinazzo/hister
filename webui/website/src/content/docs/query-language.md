@@ -549,8 +549,9 @@ Use the search web UI to build a query that selects unwanted documents. For exam
 domain:example.com updated:>90d
 ```
 
-Bulk deletion in the web interface removes every document matching the query, including
-matches beyond the displayed results. See [Deleting Documents](data-lifecycle#deleting-documents)
+Bulk deletion in the web interface includes matches beyond the displayed results. On a shared
+server it removes only your own matching documents, even if you are an administrator.
+See [Deleting Documents](data-lifecycle#deleting-documents)
 for deletion scope and command line examples.
 
 ### Finding Documentation

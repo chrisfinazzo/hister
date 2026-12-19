@@ -1150,12 +1150,14 @@ test('copy failure is reported and can be retried', async ({ page, context, isMo
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(original);
 });
 
-for (const [query, deletionQuery] of [
+for (const [query, deletionQuery, admin] of [
   ['article', 'article'],
   ['article sort:date', 'article'],
   ['title: sort:date sort:date', 'title: sort:date'],
   ['sort:date', '*'],
-]) {
+  ['article OR manual sort:date', 'article OR manual', true],
+  ['article|manual', 'article|manual', true],
+] as const) {
   test(`delete all matching results confirms and removes six matches for ${query}`, async ({
     page,
   }) => {
@@ -1167,7 +1169,8 @@ for (const [query, deletionQuery] of [
       description: '',
       options: [{ value: 'date', label: 'Date', visible: true }],
     };
-    await mockAPI(page, { config: { search } });
+    const account = admin ? { authMode: 'user', userId: 7, username: 'admin' } : {};
+    await mockAPI(page, { config: { search, ...account } });
     await page.addInitScript(() => localStorage.setItem('hister-skip-delete-confirm', 'true'));
     let documents = Array.from({ length: 6 }, (_, index) => ({
       id: `document-${index}`,
@@ -1204,7 +1207,7 @@ for (const [query, deletionQuery] of [
     await expect(confirmation).toHaveCount(0);
     await expect(page.locator('[data-result]')).toHaveCount(0);
     await expect(page.getByText('0 results', { exact: true })).toBeVisible();
-    expect(requests).toEqual([{ query: deletionQuery }]);
+    expect(requests).toEqual([{ query: deletionQuery, own_only: true }]);
   });
 }
 

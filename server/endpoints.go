@@ -2299,15 +2299,16 @@ func serveDeleteAlias(c *webContext) {
 
 func serveDelete(c *webContext) {
 	var req struct {
-		Query  string `json:"query"`
-		DryRun bool   `json:"dry_run"`
+		Query   string `json:"query"`
+		DryRun  bool   `json:"dry_run"`
+		OwnOnly bool   `json:"own_only"`
 	}
 	if !decodeRequestJSON(c, &req) {
 		return
 	}
-	// Non-admin users may only delete their own documents.
+	// Scope the entire expression, including every OR branch, to the caller.
 	var userID *uint
-	if c.Config.App.UserHandling && !c.IsAdmin {
+	if c.Config.App.UserHandling && (!c.IsAdmin || req.OwnOnly) {
 		userID = &c.UserID
 	}
 	var count int

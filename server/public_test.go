@@ -746,6 +746,42 @@ func TestDeleteDocumentPreservesOtherOwnersCopiesAndHistory(t *testing.T) {
 	check(0, false)
 }
 
+func TestDeleteOwnDocumentsScopesEveryAlternative(t *testing.T) {
+	_, handler, idx, admin := newUserDeletionTestServer(t)
+	alice := testutil.CreateUser(t, "alice")
+	docs := []*document.Document{
+		{URL: "https://example.com/article", Title: "Article", UserID: admin.ID},
+		{URL: "https://example.com/manual", Title: "Manual", UserID: admin.ID},
+		{URL: "https://example.com/article", Title: "Article", UserID: alice.ID},
+		{URL: "https://example.com/manual", Title: "Manual", UserID: 0},
+	}
+	for _, doc := range docs {
+		doc.Processed = true
+		if err := idx.Add(doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(body, key string, want int) {
+		t.Helper()
+		response := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/delete", strings.NewReader(body), map[string]string{
+			"Authorization": "Bearer " + admin.Token, "Origin": "nogon://", "Content-Type": "application/json",
+		})
+		var counts map[string]int
+		if err := json.Unmarshal(response.Body.Bytes(), &counts); response.Code != http.StatusOK || err != nil || counts[key] != want {
+			t.Errorf("delete %s: status %d, body %s, want %s = %d", body, response.Code, response.Body, key, want)
+		}
+	}
+	check(`{"query":"article OR manual","dry_run":true}`, "matched", 4)
+	check(`{"query":"article OR manual","own_only":true,"dry_run":true}`, "matched", 2)
+	check(`{"query":"article|manual","own_only":true}`, "deleted", 2)
+	for _, doc := range docs {
+		want := doc.UserID != admin.ID
+		if present := idx.GetByDocID(doc.ID()) != nil; present != want {
+			t.Errorf("document %q present = %t, want %t", doc.ID(), present, want)
+		}
+	}
+}
+
 func TestDeleteDocumentCanRetryAfterHistoryCleanupFailure(t *testing.T) {
 	_, handler, idx, admin := newUserDeletionTestServer(t)
 	doc := &document.Document{URL: "https://example.com/article", Text: "Article", UserID: admin.ID, Processed: true}

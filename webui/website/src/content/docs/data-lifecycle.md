@@ -97,8 +97,9 @@ See [Disable Previews](configuration#disable-previews) for configuration details
 
 Delete one result from the web or terminal interface, or prune every document matching a search query from the search web UI or command line client.
 
-Bulk deletion in the web interface has the same scope as `nogon delete`: it removes every
-document matching the query, including matches beyond the currently displayed results.
+**Delete all matching results** in the web interface includes matches beyond the current page.
+On a shared server, it removes only your own documents, even if you are an administrator.
+Global documents and other users' documents remain in the index.
 
 To delete matching documents from the command line:
 
@@ -191,7 +192,7 @@ Deleting a crawl job removes its queue and status records. It does not delete do
 
 All users share the server storage and search index files, but each current document has an owner ID. Normal searches for an authenticated user include that user's documents and global documents owned by user ID `0`.
 
-A regular user can delete only their own current documents. An administrator deletion request has no automatic owner restriction and can affect other users. The command line `--dry` count includes those documents. On a shared server, constrain an administrator deletion query with `user_id:ID` to select one owner's documents.
+A regular user can delete only their own current documents. When an administrator runs `nogon delete`, the query can select documents belonging to any owner. The `--dry` count includes those documents. To select one owner's documents, apply `user_id:ID` to the entire query, for example `(article OR manual) user_id:7`.
 
 Use `nogon update QUERY --user-id ID` to change ownership without exporting and importing current
 documents. The operation preserves current indexed content and stored version records. It skips a

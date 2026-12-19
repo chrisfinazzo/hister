@@ -827,6 +827,11 @@ func init() {
 					Required:    false,
 					Description: "Return the number of matching documents without deleting them",
 				},
+				{
+					Name:        "own_only",
+					Type:        "bool",
+					Description: "In multi user mode, limit the count or deletion to your own documents, even as an administrator.",
+				},
 			},
 		},
 		{
