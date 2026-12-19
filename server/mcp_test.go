@@ -21,6 +21,7 @@ import (
 	"github.com/asciimoo/nogon/server/model"
 	"github.com/asciimoo/nogon/server/testutil"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -1114,12 +1115,12 @@ func TestMCPHistoryMarksSourceFieldsUntrusted(t *testing.T) {
 func TestMCPToolDescriptionsWarnAboutUntrustedContent(t *testing.T) {
 	var tools []*mcp.Tool
 	for _, tool := range mcpToolList(false) {
-		schema, ok := tool.tool.OutputSchema.(map[string]any)
+		schema, ok := tool.tool.OutputSchema.(*jsonschema.Schema)
 		if !ok {
 			t.Fatalf("tool %q has no output schema", tool.tool.Name)
 		}
-		if schema["type"] != "object" {
-			t.Fatalf("tool %q output schema type = %#v", tool.tool.Name, schema["type"])
+		if schema.Type != "object" {
+			t.Fatalf("tool %q output schema type = %q", tool.tool.Name, schema.Type)
 		}
 		tools = append(tools, tool.tool)
 	}
