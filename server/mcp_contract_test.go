@@ -277,8 +277,8 @@ func TestMCPSchemaContract(t *testing.T) {
 			t.Fatalf("%s annotations = %+v, want read-only and idempotent", name, tool.Annotations)
 		}
 		input := mcpSchemaObject(t, tool.InputSchema)
-		if _, ok := input["additionalProperties"]; ok {
-			t.Fatalf("%s input schema restricts additional properties; update the contract", name)
+		if input["additionalProperties"] != false {
+			t.Fatalf("%s input schema allows additional properties", name)
 		}
 		gotRequired := []string(nil)
 		if value, ok := input["required"]; ok {
@@ -355,8 +355,8 @@ func TestMCPSchemaContract(t *testing.T) {
 		if got := mcpStringList(t, mcpSchemaProperty(t, tool.InputSchema, "mode")["enum"]); !slices.Equal(got, []string{"opened", "indexed"}) {
 			t.Fatalf("mode enum = %v, want [opened indexed]", got)
 		}
-		if _, ok := mcpSchemaProperty(t, tool.InputSchema, "last_id")["minimum"]; ok {
-			t.Fatal("last_id gained a minimum; update the contract")
+		if got := mcpSchemaProperty(t, tool.InputSchema, "last_id")["minimum"]; got != float64(0) {
+			t.Fatalf("last_id minimum = %#v, want 0", got)
 		}
 	})
 }
@@ -390,6 +390,8 @@ func TestMCPInvalidArgumentsReturnToolError(t *testing.T) {
 		{"facets invalid query type", "get_facets", `{"query":42}`},
 		{"facets invalid limit type", "get_facets", `{"limit":"10"}`},
 		{"facets invalid date", "get_facets", `{"date_from":"yesterday"}`},
+		{"search unknown argument", "search", `{"query":"x","unknown":true}`},
+		{"preview unknown argument", "get_preview", `{"url":"https://example.com/missing","unknown":true}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
