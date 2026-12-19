@@ -8,6 +8,37 @@ import (
 	servertypes "github.com/asciimoo/nogon/server/types"
 )
 
+func TestEscapedWildcardSearchAndMutations(t *testing.T) {
+	idx := newTestIndexer(t, testutil.Config(t))
+	defer idx.Close()
+	docs := []*document.Document{
+		{URL: "https://example.com/guide", Title: "Use * here", UserID: 1},
+		{URL: "https://example.com/notes", Text: "project* notes", UserID: 1},
+		{URL: "https://example.com/a*b", Title: "Address", UserID: 1},
+		{URL: "https://example.com/ordinary", Title: "Project notes", UserID: 1},
+		{URL: "https://example.com/private", Title: "Private *", UserID: 2},
+	}
+	for _, doc := range docs {
+		addUpdateTestDocument(t, idx, doc)
+	}
+	const input = `\*`
+	assertFilterURLs(t, idx, &Query{Text: input, UserID: 1}, []string{docs[0].URL, docs[1].URL, docs[2].URL})
+	assertFilterURLs(t, idx, &Query{Text: `-\*`, UserID: 1}, []string{docs[3].URL})
+	assertFilterURLs(t, idx, &Query{Text: `(text:project\* OR title:\*)`, UserID: 1}, []string{docs[0].URL, docs[1].URL})
+	if count, err := idx.CountByQuery(input, new(uint(1))); err != nil || count != 3 {
+		t.Fatalf("escaped wildcard preview = %d, %v, want 3", count, err)
+	}
+	changes := servertypes.DocumentChanges{Label: new("selected")}
+	if result, err := idx.UpdateByQuery(input, new(uint(1)), changes, false); err != nil || result.Updated != 3 {
+		t.Fatalf("escaped wildcard update = %+v, %v, want 3", result, err)
+	}
+	assertFilterURLs(t, idx, &Query{Text: "label:selected"}, []string{docs[0].URL, docs[1].URL, docs[2].URL})
+	if count, err := idx.DeleteByQuery(input, new(uint(1)), nil); err != nil || count != 3 {
+		t.Fatalf("escaped wildcard deletion = %d, %v, want 3", count, err)
+	}
+	assertFilterURLs(t, idx, &Query{Text: "*"}, []string{docs[3].URL, docs[4].URL})
+}
+
 func TestBooleanGroupsRespectOwnershipAndMutations(t *testing.T) {
 	idx := newTestIndexer(t, testutil.Config(t))
 	defer idx.Close()

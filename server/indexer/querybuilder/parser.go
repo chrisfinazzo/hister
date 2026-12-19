@@ -27,6 +27,24 @@ type Token struct {
 	Value string
 	start int
 	end   int
+	// Byte offsets in Value, independent of the source rune positions.
+	literalWildcards []int
+}
+
+type tokenValue struct {
+	strings.Builder
+	literalWildcards []int
+}
+
+func (v *tokenValue) writeEscaped(ch rune) {
+	if ch == '*' || ch == '?' {
+		v.literalWildcards = append(v.literalWildcards, v.Len())
+	}
+	v.WriteRune(ch)
+}
+
+func (v *tokenValue) token(kind TokenType) Token {
+	return Token{Type: kind, Value: v.String(), literalWildcards: v.literalWildcards}
 }
 
 type Lexer struct {
@@ -88,16 +106,20 @@ func (l *Lexer) NextToken() (Token, error) {
 func (l *Lexer) readQuoted(regexp bool) (Token, error) {
 	start := l.pos
 	l.pos++
-	var value strings.Builder
+	var value tokenValue
 	for l.pos < len(l.input) {
 		ch := l.input[l.pos]
 		l.pos++
 		if ch == '"' {
-			return Token{Type: TokenQuoted, Value: value.String()}, nil
+			return value.token(TokenQuoted), nil
 		}
 		if ch == '\\' && l.pos < len(l.input) {
 			next := l.input[l.pos]
 			l.pos++
+			if !regexp && (next == '*' || next == '?') {
+				value.writeEscaped(next)
+				continue
+			}
 			if next != '"' && (next != '\\' || regexp) {
 				value.WriteRune(ch)
 			}
@@ -112,17 +134,19 @@ func (l *Lexer) readQuoted(regexp bool) (Token, error) {
 // parenthesis ends the surrounding query group. Pipes in an unquoted regexp
 // belong to the regexp; quote the pattern to separate it from a Boolean pipe.
 func (l *Lexer) readRawValue(regexp bool) Token {
-	var value strings.Builder
+	var value tokenValue
 	depth := 0
 	inClass := false
 	for l.pos < len(l.input) && !unicode.IsSpace(l.input[l.pos]) {
 		ch := l.input[l.pos]
 		if ch == '\\' && l.pos+1 < len(l.input) {
+			l.pos++
 			if regexp {
 				value.WriteRune(ch)
+				value.WriteRune(l.input[l.pos])
+			} else {
+				value.writeEscaped(l.input[l.pos])
 			}
-			l.pos++
-			value.WriteRune(l.input[l.pos])
 			l.pos++
 			continue
 		}
@@ -146,11 +170,11 @@ func (l *Lexer) readRawValue(regexp bool) Token {
 		value.WriteRune(ch)
 		l.pos++
 	}
-	return Token{Type: TokenWord, Value: value.String()}
+	return value.token(TokenWord)
 }
 
 func (l *Lexer) readWord(fieldValue bool) Token {
-	var value strings.Builder
+	var value tokenValue
 	escaped := false
 	for l.pos < len(l.input) {
 		ch := l.input[l.pos]
@@ -160,7 +184,7 @@ func (l *Lexer) readWord(fieldValue bool) Token {
 		l.pos++
 		if ch == '\\' && l.pos < len(l.input) {
 			escaped = true
-			value.WriteRune(l.input[l.pos])
+			value.writeEscaped(l.input[l.pos])
 			l.pos++
 			continue
 		}
@@ -170,7 +194,7 @@ func (l *Lexer) readWord(fieldValue bool) Token {
 		}
 		value.WriteRune(ch)
 	}
-	token := Token{Type: TokenWord, Value: value.String()}
+	token := value.token(TokenWord)
 	if !escaped && !fieldValue {
 		switch token.Value {
 		case "AND":

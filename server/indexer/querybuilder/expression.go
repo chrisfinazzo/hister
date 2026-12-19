@@ -22,9 +22,10 @@ const (
 // Field nodes supply a default field to their descendants; an explicit nested
 // field overrides that default.
 type expression struct {
-	kind     expressionKind
-	value    string
-	children []*expression
+	kind             expressionKind
+	value            string
+	literalWildcards []int
+	children         []*expression
 }
 
 const maxExpressionDepth = 128
@@ -131,12 +132,12 @@ func (p *expressionParser) parseUnary() (*expression, error) {
 	p.pos++
 	switch token.Type {
 	case TokenWord:
-		return &expression{kind: expressionTerm, value: token.Value}, nil
+		return &expression{kind: expressionTerm, value: token.Value, literalWildcards: token.literalWildcards}, nil
 	case TokenQuoted:
 		if token.Value == "" {
 			return nil, diagnostic(token, "empty quoted value; add text between the quotes")
 		}
-		return &expression{kind: expressionPhrase, value: token.Value}, nil
+		return &expression{kind: expressionPhrase, value: token.Value, literalWildcards: token.literalWildcards}, nil
 	case TokenNot, TokenField:
 		if err := p.requireOperand(token); err != nil {
 			return nil, err
@@ -187,7 +188,7 @@ func simplifyExpression(e *expression, field string) *expression {
 	}
 	switch e.kind {
 	case expressionTerm:
-		if field == "" && e.value == "*" {
+		if field == "" && e.value == "*" && len(e.literalWildcards) == 0 {
 			return &expression{kind: expressionAll}
 		}
 	case expressionNot:

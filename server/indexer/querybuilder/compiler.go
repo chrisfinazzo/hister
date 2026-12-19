@@ -61,7 +61,7 @@ func compileExpression(e *expression, field string, now time.Time, checks map[*e
 	case expressionNone:
 		return query.NewMatchNoneQuery()
 	case expressionTerm, expressionPhrase:
-		q := buildValueQuery(field, e.value, e.kind == expressionPhrase, now)
+		q := buildValueQuery(field, e, now)
 		if check, ok := checks[e]; ok {
 			if !check.hasIndexedWords {
 				q = nil
@@ -95,7 +95,7 @@ func compileConjunction(e *expression, field string, now time.Time, checks map[*
 			child = child.children[0]
 		}
 		q := compileExpression(child, field, now, checks)
-		// Check discarded words only after the other required clauses have selected
+		// Check stored text only after the other required clauses have selected
 		// candidates. Combine checks so each candidate document is loaded once.
 		if stored, ok := q.(*storedTextQuery); ok {
 			if !negative {

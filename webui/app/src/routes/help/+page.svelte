@@ -225,6 +225,11 @@
           Quote operator words to search for them as text. Put <code>sort:</code> outside groups.
         </p>
         <p class="section-intro">
+          Use <code>\*</code> or <code>\?</code> to find a literal asterisk or question mark. For
+          example, <code>label:project\**</code> matches labels starting with
+          <code>project*</code>. Use <code>title:"C++"</code> to include the plus signs.
+        </p>
+        <p class="section-intro">
           Incomplete queries show an error with a character position, counted from one. Close quotes
           and parentheses, give each field a value, and add a term after each operator. For example,
           complete <code>privacy OR</code> as <code>privacy OR security</code>. Quote literal

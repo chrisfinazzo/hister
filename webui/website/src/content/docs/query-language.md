@@ -296,6 +296,17 @@ title:*firewall*
 
 URL wildcard matching ignores letter case, so `url:*readme*` also matches a path ending in `README.md`.
 
+Use `\*` and `\?` for literal asterisks and question marks, even inside quoted labels and URLs.
+On its own, `*` matches everything. A search for `\*` finds an asterisk in a title, page text, or address.
+
+- `label:project\*` matches the exact label `project*`.
+- `label:project\**` also matches labels such as `project*notes`.
+- `url:*/search\?q=*` requires a literal `?`. In a wildcard pattern, an unescaped `?` matches one
+  character. In an exact URL such as `url:https://example.com/search?q=foo`, the `?` is already literal.
+
+Quoted text such as `title:"C++"` includes the plus signs. Searching for literal punctuation in titles
+and page text can be slower. Add a filter such as `domain:example.com` to narrow the search.
+
 ## URL Regular Expressions
 
 Use `url_re:` to match normalized page addresses with a Go regular expression. The expression uses

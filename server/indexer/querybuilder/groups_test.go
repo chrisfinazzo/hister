@@ -64,6 +64,8 @@ func TestGroupQuotedAndEscapedValues(t *testing.T) {
 	for id, label := range map[string]string{
 		"pipe": "a|b", "parens": "a(b)", "negative": "-archived", "operator": "AND",
 		"quote": `say "hello"`, "backslash": `a\b`, "field": "domain:a.test",
+		"star": "project*", "notes": "project*notes", "plain": "projectnotes",
+		"question": "café?notes", "letter": "caféxnotes", "path": `a\draft`,
 	} {
 		if err := idx.Index(id, map[string]string{"label": label}); err != nil {
 			t.Fatal(err)
@@ -79,10 +81,76 @@ func TestGroupQuotedAndEscapedValues(t *testing.T) {
 		{`label:(\-archived OR \AND)`, []string{"negative", "operator"}},
 		{`label:("say \"hello\"" OR "a\\b")`, []string{"backslash", "quote"}},
 		{`label:("domain:a.test")`, []string{"field"}},
+		{`label:project\*`, []string{"star"}},
+		{`label:"project\*"`, []string{"star"}},
+		{`label:project\**`, []string{"notes", "star"}},
+		{`label:(project\*|café\?*)`, []string{"question", "star"}},
+		{`label:*notes -label:project\**`, []string{"letter", "plain", "question"}},
+		{`label:a\\*`, []string{"backslash", "path"}},
 	} {
 		t.Run(test.input, func(t *testing.T) {
 			assertGroupMatches(t, idx, test.input, test.want)
 		})
+	}
+}
+
+func TestLiteralTextPunctuation(t *testing.T) {
+	idx := newRankingTestIndex(t, map[string]map[string]string{
+		"cpp":      {"title": "C++ guide"},
+		"prefix":   {"title": "ABC++ guide"},
+		"plain":    {"title": "C guide", "text": "versionxyz"},
+		"question": {"title": "C?", "text": "Version?xyz"},
+		"star":     {"title": "C*", "text": "Version*xyz"},
+		"url":      {"url": "https://example.com/C++/version*xyz"},
+	})
+	for _, tt := range []struct {
+		input string
+		want  []string
+	}{
+		{`title:"C++"`, []string{"cpp"}},
+		{`"C++"`, []string{"cpp"}},
+		{`title:"C*"`, []string{"star"}},
+		{`"\*"`, []string{"star"}},
+		{`text:version\?*`, []string{"question"}},
+		{`version\**z`, []string{"star", "url"}},
+		{`(title:C\? OR text:version\**z) -title:C\*`, []string{"question"}},
+		{`\? -title:"C++"`, []string{"question"}},
+	} {
+		t.Run(tt.input, func(t *testing.T) { assertGroupMatches(t, idx, tt.input, tt.want) })
+	}
+}
+
+func TestEscapedWildcardsStayWithinTerms(t *testing.T) {
+	idx := newRankingTestIndex(t, map[string]map[string]string{
+		"literal": {"title": "type:project*notes"},
+		"plain":   {"url": "https://example.com/type:projectnotes"},
+		"words":   {"title": "project* with other notes"},
+	})
+	for _, input := range []string{`type:project\**`, `title:project\**notes`} {
+		t.Run(input, func(t *testing.T) { assertGroupMatches(t, idx, input, []string{"literal"}) })
+	}
+}
+
+func TestEscapedURLWildcards(t *testing.T) {
+	idx := newRankingTestIndex(t, map[string]map[string]string{
+		"star":  {"url": "https://example.com/a*b?q=1"},
+		"other": {"url": "https://example.com/axb?q=1"},
+		"path":  {"url": "https://example.com/a*bxq=1"},
+	})
+	for _, tt := range []struct {
+		input string
+		want  []string
+	}{
+		{`url:https://example.com/a\*b?q=1`, []string{"star"}},
+		{`url:*A\*B\?q=*`, []string{"star"}},
+		{`url:"*a\*b\?q=*"`, []string{"star"}},
+		{`url:(*a\*b\?q=*|*/none)`, []string{"star"}},
+		{`url:*/a?b\?q=*`, []string{"other", "star"}},
+		{`url:https://example.com/axb?q=1`, []string{"other"}},
+		{`url_re:/a\*b\?q=`, []string{"star"}},
+		{`url_re:"/a\*b\?q="`, []string{"star"}},
+	} {
+		t.Run(tt.input, func(t *testing.T) { assertGroupMatches(t, idx, tt.input, tt.want) })
 	}
 }
 

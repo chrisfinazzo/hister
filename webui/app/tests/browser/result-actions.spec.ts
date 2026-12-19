@@ -887,6 +887,11 @@ for (const example of [
     filtered: 'article domain:example.com label:research',
   },
   {
+    label: 'project*?',
+    query: 'night OR day sort:date',
+    filtered: '(night OR day) label:project\\*\\? sort:date',
+  },
+  {
     label: 'Field "A|B" \\ notes',
     query: 'night OR day sort:date',
     filtered: '(night OR day) label:"Field \\"A|B\\" \\\\ notes" sort:date',
@@ -1012,8 +1017,9 @@ for (const confirm of [false, true]) {
     page,
     isMobile,
   }) => {
-    await mockAPI(page);
-    const deletions: { dry_run?: boolean }[] = [];
+    const url = original + '?q=*';
+    await mockAPI(page, { url });
+    const deletions: { query: string; dry_run?: boolean }[] = [];
     await page.addInitScript(() => localStorage.setItem('hister-skip-delete-confirm', 'true'));
     let savedRules = '';
     await page.route('**/api/rules', async (route) => {
@@ -1037,7 +1043,8 @@ for (const confirm of [false, true]) {
     await expect(confirmation).toBeVisible();
     expect(deletions).toHaveLength(1);
     expect(deletions[0].dry_run).toBe(true);
-    expect(original).toMatch(new RegExp(new URLSearchParams(savedRules).get('skip')!));
+    expect(deletions[0].query).toBe('url:"https://example.com/article\\?q=\\*"');
+    expect(url).toMatch(new RegExp(new URLSearchParams(savedRules).get('skip')!));
     await confirmation
       .getByRole('button', { name: confirm ? 'Delete 2 documents' : 'Cancel', exact: true })
       .click();
@@ -1046,6 +1053,7 @@ for (const confirm of [false, true]) {
       await expect(page.locator('[data-result]')).toHaveCount(0);
       expect(deletions).toHaveLength(2);
       expect(deletions[1].dry_run).toBeUndefined();
+      expect(deletions[1].query).toBe(deletions[0].query);
     } else {
       await expect(page.locator('[data-result]')).toHaveCount(1);
       expect(deletions).toHaveLength(1);

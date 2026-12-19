@@ -180,6 +180,8 @@ func Test_remove_standalone_wildcards(t *testing.T) {
 		"golang*":         "golang*",
 		"title:*":         "title:*",
 		`"*"`:             "*",
+		`\*`:              "*",
+		`needle \* docs`:  "needle * docs",
 		"(golang|*)":      "",
 		"(golang|*) docs": "docs",
 		"-*":              "",

@@ -103,6 +103,11 @@ export function quoteQueryValue(value: string): string {
   return `"${value.replace(/["\\]/g, '\\$&')}"`;
 }
 
+export function literalQueryValue(value: string, alwaysQuote = false): string {
+  const quoted = alwaysQuote || /[\s"\\()|]/.test(value) || value.startsWith('-');
+  return (quoted ? quoteQueryValue(value) : value).replace(/[*?]/g, '\\$&');
+}
+
 export function toggleQueryFilter(
   query: string,
   field: string,
@@ -113,7 +118,5 @@ export function toggleQueryFilter(
     (filter) => !filter.negated && filter.value === value,
   );
   if (matches.length > 0) return removeQueryFilters(query, matches, syntax) || '*';
-  const escapedValue =
-    /[\s"\\()|]/.test(value) || value.startsWith('-') ? quoteQueryValue(value) : value;
-  return appendQueryFilters(query, [`${field}:${escapedValue}`], syntax);
+  return appendQueryFilters(query, [`${field}:${literalQueryValue(value)}`], syntax);
 }

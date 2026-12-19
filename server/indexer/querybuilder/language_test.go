@@ -34,6 +34,8 @@ func TestLanguageFilters(t *testing.T) {
 		{"language:en-us", []string{"en-US"}},
 		{`language:"en-us"`, []string{"en-US"}},
 		{"language:en-*", []string{"en-GB", "en-US"}},
+		{`language:en-\*`, nil},
+		{`language:en-\??`, nil},
 		{"language:nb", []string{"nb", "nb-NO", "no"}},
 		{"language:NO", []string{"nb", "nb-NO", "no"}},
 		{"language:in", []string{"id", "in"}},

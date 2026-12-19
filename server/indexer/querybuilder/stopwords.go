@@ -81,7 +81,7 @@ func (p *stopwordPlan) collect(e *expression, field string) error {
 
 func (p *stopwordPlan) addText(e *expression, field string) error {
 	phrase := e.kind == expressionPhrase
-	if !phrase && strings.ContainsAny(e.value, "*?") {
+	if e.requiresLiteralText() || (!phrase && strings.ContainsAny(e.value, "*?")) {
 		p.anchored = true
 		return nil
 	}
@@ -123,8 +123,51 @@ func (p *stopwordPlan) addText(e *expression, field string) error {
 	return nil
 }
 
+// Text analysis discards punctuation. Check these terms against the stored
+// values after other required clauses have narrowed the candidates.
+func (e *expression) requiresLiteralText() bool {
+	return len(e.literalWildcards) > 0 || (e.kind == expressionPhrase && strings.ContainsAny(e.value, "*?+"))
+}
+
+var (
+	startsWithWord = regexp.MustCompile(`^[\pL\pN\pM]`)
+	endsWithWord   = regexp.MustCompile(`[\pL\pN\pM]$`)
+)
+
+func buildLiteralTextQuery(field, prefix string, e *expression) query.Query {
+	pattern := regexp.QuoteMeta(e.value)
+	if e.kind == expressionTerm {
+		if mixed, hasStar := wildcardRegexp(e.value, e.literalWildcards, `\S`); hasStar {
+			pattern = mixed
+		}
+	}
+	pattern = regexp.QuoteMeta(prefix) + pattern
+	check := storedTextCheck{field: field}
+	var err error
+	if field == "" && e.kind == expressionTerm {
+		check.urlSubstring, err = regexp.Compile("(?i)" + pattern)
+		if err != nil {
+			return query.NewMatchNoneQuery()
+		}
+	}
+	// Addresses match substrings. In prose, keep word boundaries at the
+	// edges of a term so that "C++" does not also match "ABC++".
+	if startsWithWord.MatchString(prefix + e.value) {
+		pattern = `(^|[^\pL\pN\pM])` + pattern
+	}
+	if endsWithWord.MatchString(e.value) {
+		pattern += `($|[^\pL\pN\pM])`
+	}
+	check.literal, err = regexp.Compile("(?i)" + pattern)
+	if err != nil {
+		return query.NewMatchNoneQuery()
+	}
+	return &storedTextQuery{checks: []storedTextCheck{check}, leaf: true}
+}
+
 type storedTextCheck struct {
 	field           string
+	literal         *regexp.Regexp
 	words           analysis.TokenStream
 	tokenizer       analysis.Tokenizer
 	urlSubstring    *regexp.Regexp
@@ -186,7 +229,13 @@ func (q *storedTextQuery) Searcher(ctx context.Context, reader index.IndexReader
 }
 
 func (c storedTextCheck) matchesAddress(url, domain []byte) bool {
-	return c.urlSubstring != nil && (c.urlSubstring.Match(url) || bytes.Contains(domain, c.domainSubstring))
+	if c.urlSubstring == nil {
+		return false
+	}
+	if c.literal != nil {
+		return c.urlSubstring.Match(url) || c.urlSubstring.Match(domain)
+	}
+	return c.urlSubstring.Match(url) || bytes.Contains(domain, c.domainSubstring)
 }
 
 type storedTextField struct {
@@ -196,6 +245,9 @@ type storedTextField struct {
 func (f *storedTextField) matches(c storedTextCheck) bool {
 	if len(f.raw) == 0 {
 		return false
+	}
+	if c.literal != nil {
+		return c.literal.Match(f.raw)
 	}
 	if f.lower == nil {
 		f.lower = bytes.ToLower(f.raw)

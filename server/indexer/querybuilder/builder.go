@@ -160,19 +160,56 @@ func buildFieldQuery(field, v string) query.Query {
 }
 
 func caseInsensitiveWildcardRegexp(value string) string {
+	pattern, _ := wildcardRegexp(value, nil, ".")
+	return "(?i)" + pattern
+}
+
+// Bleve's wildcard syntax cannot distinguish a literal star from a wildcard.
+// Quote the literal runs and translate only unescaped operators.
+func wildcardRegexp(value string, literal []int, anyChar string) (string, bool) {
 	var pattern strings.Builder
-	pattern.WriteString("(?i)")
-	for _, r := range value {
-		switch r {
-		case '*':
-			pattern.WriteString(".*")
-		case '?':
-			pattern.WriteByte('.')
-		default:
-			pattern.WriteString(regexp.QuoteMeta(string(r)))
+	start := 0
+	hasStar := false
+	for i, r := range value {
+		if len(literal) > 0 && i == literal[0] {
+			literal = literal[1:]
+			continue
 		}
+		if r != '*' && r != '?' {
+			continue
+		}
+		pattern.WriteString(regexp.QuoteMeta(value[start:i]))
+		pattern.WriteString(anyChar)
+		if r == '*' {
+			pattern.WriteByte('*')
+			hasStar = true
+		}
+		start = i + 1
 	}
-	return pattern.String()
+	pattern.WriteString(regexp.QuoteMeta(value[start:]))
+	return pattern.String(), hasStar
+}
+
+func buildEscapedFieldQuery(field searchschema.FieldDefinition, e *expression) query.Query {
+	pattern, wildcard := wildcardRegexp(e.value, e.literalWildcards, ".")
+	if !wildcard {
+		// In an exact URL the question mark separates the query string.
+		value := e.value
+		if field.NormalizeFilePath {
+			value = normalizeFileURL(value)
+		}
+		q := bleve.NewTermQuery(value)
+		q.SetField(field.IndexField)
+		q.SetBoost(field.Weight)
+		return q
+	}
+	if field.NormalizeFilePath || field.Name == "language" {
+		pattern = "(?i)" + pattern
+	}
+	q := bleve.NewRegexpQuery(pattern)
+	q.SetField(field.IndexField)
+	q.SetBoost(field.Weight)
+	return q
 }
 
 // Language filters use normalized tags, include more specific tags, and keep
@@ -397,12 +434,14 @@ func createMatchPhraseQuery(s string, boost float64) query.Query {
 	return q
 }
 
-func buildValueQuery(fieldName, value string, phrase bool, now time.Time) query.Query {
+func buildValueQuery(fieldName string, e *expression, now time.Time) query.Query {
+	value, phrase := e.value, e.kind == expressionPhrase
 	if strings.HasPrefix(fieldName, "metadata.") {
 		q := bleve.NewTermQuery(value)
 		q.SetField(fieldName)
 		return q
 	}
+	var prefix string
 	if field, ok := searchschema.Field(fieldName); ok {
 		switch field.Kind {
 		case searchschema.FieldKindDocumentID:
@@ -435,14 +474,24 @@ func buildValueQuery(fieldName, value string, phrase bool, now time.Time) query.
 				return q
 			}
 		case searchschema.FieldKindText, searchschema.FieldKindKeyword:
+			if field.Phrase && e.requiresLiteralText() {
+				return buildLiteralTextQuery(field.IndexField, "", e)
+			}
+			if len(e.literalWildcards) > 0 {
+				return buildEscapedFieldQuery(field, e)
+			}
 			if phrase {
 				return buildQuotedFieldQuery(field.Name, value)
 			}
 			return buildFieldQuery(field.Name, value)
 		}
 		// Unknown values keep the existing fallback to ordinary search text.
-		value = fieldName + ":" + value
+		prefix = fieldName + ":"
 	}
+	if e.requiresLiteralText() {
+		return buildLiteralTextQuery("", prefix, e)
+	}
+	value = prefix + value
 	if phrase {
 		return createMatchPhraseQuery(value, 1)
 	}

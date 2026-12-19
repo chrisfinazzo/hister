@@ -18,6 +18,7 @@ export function previewPath(url = original, version?: number) {
 export async function mockAPI(
   page: Page,
   options: {
+    url?: string;
     canWrite?: boolean;
     historyResult?: boolean;
     pinned?: boolean;
@@ -26,7 +27,7 @@ export async function mockAPI(
 ) {
   const result = {
     id: 'document-1',
-    url: original,
+    url: options.url ?? original,
     title: preview.title,
     domain: 'example.com',
     text: 'An indexed article',

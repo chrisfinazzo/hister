@@ -3,6 +3,7 @@
 import { apiFetch, getUserId } from './api';
 import { deleteDocuments, previewDocumentDeletion } from './document-delete';
 import { getPreferences } from './preferences.svelte.js';
+import { literalQueryValue } from './query-filters';
 import { fetchRules, saveRuleLists } from './rules';
 import { openURL } from './search';
 import { buildUrlSkipPattern, buildDomainSkipPattern } from '@nogon/components';
@@ -27,8 +28,8 @@ function skipRuleDeleteQuery(url: string, domain: string, type: 'url' | 'domain'
   const uid = getUserId();
   const userFilter = uid === undefined ? '' : ` user_id:${uid}`;
   return type === 'url'
-    ? `url:"${url.replaceAll('"', '\\"')}"${userFilter}`
-    : `domain:${domain}${userFilter}`;
+    ? `url:${literalQueryValue(url, true)}${userFilter}`
+    : `domain:${literalQueryValue(domain)}${userFilter}`;
 }
 
 async function deleteSkipRuleDocuments(
