@@ -361,7 +361,8 @@ func TestMCPSchemaContract(t *testing.T) {
 	})
 }
 
-func TestMCPInvalidArgumentsReturnRPCError(t *testing.T) {
+// TestMCPInvalidArgumentsReturnToolError pins the isError channel for invalid arguments.
+func TestMCPInvalidArgumentsReturnToolError(t *testing.T) {
 	cfg, handler := newTokenTestServer(t, false)
 	session := newMCPTestSession(t, cfg, handler, "secret")
 	cases := []struct {
@@ -392,13 +393,7 @@ func TestMCPInvalidArgumentsReturnRPCError(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: json.RawMessage(tc.args)})
-			if err == nil {
-				t.Fatal("error = nil, want invalid argument")
-			}
-			if code := mcpTestWireError(t, err).Code; code != mcpErrInvalidParam {
-				t.Fatalf("code = %d, want invalid argument", code)
-			}
+			mcpTestToolError(t, session, tc.tool, json.RawMessage(tc.args))
 		})
 	}
 }
