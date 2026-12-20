@@ -2,8 +2,10 @@ package querybuilder
 
 import (
 	"context"
+	"net/netip"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/asciimoo/nogon/server/indexer/searchschema"
 
@@ -14,24 +16,30 @@ import (
 	index "github.com/blevesearch/bleve_index_api"
 )
 
+func validSite(value string) bool {
+	if _, err := netip.ParseAddr(value); err == nil {
+		return true
+	}
+	for label := range strings.SplitSeq(strings.TrimSuffix(value, "."), ".") {
+		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for _, r := range label {
+			if r != '-' && r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func buildSiteQuery(field searchschema.FieldDefinition, value string) query.Query {
 	host := strings.TrimSuffix(value, ".")
-	if host == "" {
-		return query.NewMatchNoneQuery()
-	}
 	// Bleve regexps match complete terms. Escape the hostname so punctuation
 	// cannot turn this shortcut into a wildcard or regexp query.
 	q := bleve.NewRegexpQuery(`(?i)(.+\.)?` + regexp.QuoteMeta(host) + `\.?`)
 	q.SetField(field.IndexField)
 	return q
-}
-
-func buildPresenceQuery(value string) query.Query {
-	field, ok := searchschema.PresenceField(value)
-	if !ok {
-		return query.NewMatchNoneQuery()
-	}
-	return &presenceQuery{Field: field}
 }
 
 // presenceQuery checks stored values rather than analyzed terms: a title made

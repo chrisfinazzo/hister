@@ -2,7 +2,12 @@ package querybuilder
 
 import (
 	"errors"
+	"strconv"
 	"strings"
+	"time"
+
+	"github.com/asciimoo/nogon/server/indexer/searchschema"
+	"github.com/asciimoo/nogon/server/languages"
 )
 
 type expressionKind uint8
@@ -24,8 +29,18 @@ const (
 type expression struct {
 	kind             expressionKind
 	value            string
+	field            string
 	literalWildcards []int
+	numeric          *numericFilter
 	children         []*expression
+}
+
+// Numeric filters are resolved before Boolean simplification so an invalid
+// value cannot disappear from a branch or fall back to a text search.
+type numericFilter struct {
+	field                      string
+	min, max                   *float64
+	inclusiveMin, inclusiveMax bool
 }
 
 const maxExpressionDepth = 128
@@ -36,14 +51,15 @@ type expressionParser struct {
 	tokens []Token
 	pos    int
 	depth  int
+	now    time.Time
 }
 
 func parseExpression(tokens []Token) (*expression, error) {
 	if len(tokens) == 0 {
 		return &expression{kind: expressionNone}, nil
 	}
-	p := expressionParser{tokens: tokens}
-	root, err := p.parseOr()
+	p := expressionParser{tokens: tokens, now: time.Now()}
+	root, err := p.parseOr("")
 	if err != nil {
 		return nil, err
 	}
@@ -61,8 +77,8 @@ func (p *expressionParser) current() Token {
 	return p.tokens[p.pos]
 }
 
-func (p *expressionParser) parseOr() (*expression, error) {
-	first, err := p.parseAnd()
+func (p *expressionParser) parseOr(field string) (*expression, error) {
+	first, err := p.parseAnd(field)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +89,7 @@ func (p *expressionParser) parseOr() (*expression, error) {
 		if err := p.requireOperand(operator); err != nil {
 			return nil, err
 		}
-		next, err := p.parseAnd()
+		next, err := p.parseAnd(field)
 		if err != nil {
 			return nil, err
 		}
@@ -82,8 +98,8 @@ func (p *expressionParser) parseOr() (*expression, error) {
 	return compoundExpression(expressionOr, children), nil
 }
 
-func (p *expressionParser) parseAnd() (*expression, error) {
-	first, err := p.parseUnary()
+func (p *expressionParser) parseAnd(field string) (*expression, error) {
+	first, err := p.parseUnary(field)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +115,7 @@ func (p *expressionParser) parseAnd() (*expression, error) {
 				return nil, err
 			}
 		}
-		next, err := p.parseUnary()
+		next, err := p.parseUnary(field)
 		if err != nil {
 			return nil, err
 		}
@@ -119,7 +135,7 @@ func (p *expressionParser) requireOperand(operator Token) error {
 	}
 }
 
-func (p *expressionParser) parseUnary() (*expression, error) {
+func (p *expressionParser) parseUnary(field string) (*expression, error) {
 	if p.depth >= maxExpressionDepth {
 		return nil, diagnostic(p.current(), "%w", errExpressionDepth)
 	}
@@ -131,24 +147,29 @@ func (p *expressionParser) parseUnary() (*expression, error) {
 	}
 	p.pos++
 	switch token.Type {
-	case TokenWord:
-		return &expression{kind: expressionTerm, value: token.Value, literalWildcards: token.literalWildcards}, nil
-	case TokenQuoted:
+	case TokenWord, TokenQuoted:
 		if token.Value == "" {
 			return nil, diagnostic(token, "empty quoted value; add text between the quotes")
 		}
-		return &expression{kind: expressionPhrase, value: token.Value, literalWildcards: token.literalWildcards}, nil
+		return p.parseValue(field, token)
 	case TokenNot, TokenField:
 		if err := p.requireOperand(token); err != nil {
-			return nil, err
-		}
-		child, err := p.parseUnary()
-		if err != nil {
 			return nil, err
 		}
 		kind := expressionNot
 		if token.Type == TokenField {
 			kind = expressionField
+			field = token.Value
+		} else if token.Value == "-" && field != "" && p.current().Type == TokenWord {
+			// A negative number must not turn into a broad exclusion.
+			definition, _ := searchschema.Field(field)
+			if definition.Kind == searchschema.FieldKindInteger || definition.Kind == searchschema.FieldKindNumericRange {
+				return nil, diagnostic(token, "expected a nonnegative value for %s. To exclude a value, use -%s:1", field, field)
+			}
+		}
+		child, err := p.parseUnary(field)
+		if err != nil {
+			return nil, err
 		}
 		return &expression{kind: kind, value: token.Value, children: []*expression{child}}, nil
 	case TokenLeftParen:
@@ -158,7 +179,7 @@ func (p *expressionParser) parseUnary() (*expression, error) {
 		if p.current().Type == TokenRightParen {
 			return nil, diagnostic(token, "empty group; add a term between the parentheses")
 		}
-		child, err := p.parseOr()
+		child, err := p.parseOr(field)
 		if err != nil {
 			return nil, err
 		}
@@ -172,6 +193,83 @@ func (p *expressionParser) parseUnary() (*expression, error) {
 	}
 }
 
+func (p *expressionParser) parseValue(name string, token Token) (*expression, error) {
+	e := &expression{kind: expressionTerm, field: name, value: token.Value, literalWildcards: token.literalWildcards}
+	if token.Type == TokenQuoted {
+		e.kind = expressionPhrase
+	}
+	if name == "" {
+		return e, nil
+	}
+	field, _ := searchschema.Field(name)
+	switch field.Kind {
+	case searchschema.FieldKindSite:
+		if !validSite(token.Value) {
+			return nil, diagnostic(token, "expected a hostname without a scheme, port, path or wildcard, such as site:example.com")
+		}
+	case searchschema.FieldKindExists:
+		resolved, ok := searchschema.PresenceField(token.Value)
+		if !ok {
+			return nil, diagnostic(token, "unsupported presence filter. Try has:label or has:metadata.author")
+		}
+		e.value = resolved
+	case searchschema.FieldKindText:
+		if field.Name == "language" && !strings.ContainsAny(token.Value, "*?") {
+			resolved, err := languages.Resolve(token.Value)
+			if err != nil {
+				return nil, diagnostic(token, "invalid language tag. Try language:en, language:en-US or language:unknown")
+			}
+			e.value = resolved.Tag
+		}
+	case searchschema.FieldKindTime:
+		filter, ok := parseTimeFilter(name, token.Value, p.now)
+		if !ok {
+			return nil, diagnostic(token, "expected a comparison with a duration or date, such as %s:<7d or %s:>=2026-01-01", name, name)
+		}
+		e.numeric = filter
+	case searchschema.FieldKindEnum:
+		v, ok := searchschema.Value(field.ValueSet, token.Value)
+		if !ok {
+			return nil, diagnostic(token, "invalid document type. Use type:web, type:file, type:local or type:remote")
+		}
+		e.numeric = &numericFilter{field: field.IndexField, min: v.Min, max: v.Max, inclusiveMin: true}
+	case searchschema.FieldKindInteger:
+		v, ok := parseCount(token.Value)
+		if !ok {
+			return nil, diagnostic(token, "expected a nonnegative integer for %s, such as %s:3", name, name)
+		}
+		e.numeric = &numericFilter{field: field.IndexField, min: v, max: v, inclusiveMin: true, inclusiveMax: true}
+	case searchschema.FieldKindNumericRange:
+		lower, upper, ranged := strings.Cut(token.Value, "..")
+		if !ranged {
+			upper = lower
+		}
+		min, validMin := parseCount(lower)
+		max, validMax := parseCount(upper)
+		if !validMin || !validMax || (min == nil && max == nil) {
+			return nil, diagnostic(token, "expected a nonnegative visit count or range, such as %s:3, %s:2..4 or %s:5..", name, name, name)
+		}
+		if min != nil && max != nil && *min > *max {
+			return nil, diagnostic(token, "the lower bound of %s exceeds the upper bound. Try %s:%s..%s", name, name, upper, lower)
+		}
+		e.numeric = &numericFilter{field: field.IndexField, min: min, max: max, inclusiveMin: true, inclusiveMax: true}
+	}
+	return e, nil
+}
+
+// Bleve indexes numbers as float64. Reject integers that could round to a
+// different count or owner, and leave open range bounds unset.
+func parseCount(s string) (*float64, bool) {
+	if s == "" {
+		return nil, true
+	}
+	n, err := strconv.ParseUint(s, 10, 53)
+	if err != nil {
+		return nil, false
+	}
+	return new(float64(n)), true
+}
+
 func compoundExpression(kind expressionKind, children []*expression) *expression {
 	if len(children) == 1 {
 		return children[0]
@@ -179,16 +277,13 @@ func compoundExpression(kind expressionKind, children []*expression) *expression
 	return &expression{kind: kind, children: children}
 }
 
-func simplifyExpression(e *expression, field string) *expression {
-	if e.kind == expressionField {
-		field = e.value
-	}
+func simplifyExpression(e *expression) *expression {
 	for i, child := range e.children {
-		e.children[i] = simplifyExpression(child, field)
+		e.children[i] = simplifyExpression(child)
 	}
 	switch e.kind {
 	case expressionTerm:
-		if field == "" && e.value == "*" && len(e.literalWildcards) == 0 {
+		if e.field == "" && e.value == "*" && len(e.literalWildcards) == 0 {
 			return &expression{kind: expressionAll}
 		}
 	case expressionNot:

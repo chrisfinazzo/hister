@@ -236,6 +236,11 @@
           operators, such as <code>"OR"</code>. If an alias expands your query, the position refers
           to the expanded query.
         </p>
+        <p class="section-intro">
+          Invalid filter values also show an error. For example, use <code>visits:2..4</code> for a
+          range or <code>-visits:1</code> to exclude pages with one visit. To find the words
+          <code>type:pdf</code> in a page, quote the whole expression as <code>"type:pdf"</code>.
+        </p>
         {@render queryExamples(basicExamples)}
         <div class="mt-4">
           {@render docLink('query-language#combining-query-types', 'Combining queries')}

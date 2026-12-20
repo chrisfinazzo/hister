@@ -20,7 +20,7 @@ func TestInvalidQueryHTTPResponses(t *testing.T) {
 	cfg, handler := newPublicTokenTestServer(t)
 	session := newMCPTestSession(t, cfg, handler, "secret")
 	headers := map[string]string{"Content-Type": "application/json", "X-Access-Token": "secret", "Origin": "nogon://"}
-	for _, input := range []string{"needle OR", `"needle`, "title:", "url_re:["} {
+	for _, input := range []string{"needle OR", `"needle`, "title:", "url_re:[", "needle -type:pdf", "visits:9..2"} {
 		t.Run(input, func(t *testing.T) {
 			rec := testutil.ServeHTTP(t, handler, http.MethodGet, "/search?q="+url.QueryEscape(input), nil, headers)
 			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "at character") {
@@ -62,7 +62,7 @@ func TestInvalidQueryDoesNotRedirectAwayFromDiagnostics(t *testing.T) {
 	if err := parseStaticFiles(""); err != nil {
 		t.Fatal(err)
 	}
-	for _, input := range []string{"needle OR", `"needle`, "url_re:["} {
+	for _, input := range []string{"needle OR", `"needle`, "url_re:[", "added:>2026-02-29"} {
 		rec := testutil.ServeHTTP(t, handler, http.MethodGet, "/?q="+url.QueryEscape(input), nil, nil)
 		if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" {
 			t.Errorf("query %q redirected away from the app: status %d, location %q", input, rec.Code, rec.Header().Get("Location"))
@@ -178,7 +178,7 @@ func TestQueryWebSocketReportsErrorsAndRecovers(t *testing.T) {
 	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	for _, input := range []string{"needle OR", "url_re:[", "needle"} {
+	for _, input := range []string{"needle OR", "url_re:[", "type:(file OR pdf)", "needle"} {
 		if err := conn.WriteJSON(map[string]string{"text": input}); err != nil {
 			t.Fatal(err)
 		}

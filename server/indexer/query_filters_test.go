@@ -35,7 +35,6 @@ func TestSearchSiteFilter(t *testing.T) {
 		{"site:docs.example.com", domains[1:3]},
 		{"-site:example.com", domains[5:]},
 		{"site:(docs.example.com|other.test)", []string{domains[1], domains[2], domains[8]}},
-		{"site:*.com", nil},
 		{"domain:example.com", domains[:1]},
 	} {
 		t.Run(test.query, func(t *testing.T) {
@@ -88,7 +87,6 @@ func TestSearchHasFilter(t *testing.T) {
 		{"has:(label|metadata.author.name)", []int{0, 6}},
 		{"has:metadata.author -has:label", []int{4, 6}},
 		{"url:*present has:label", []int{0}},
-		{"has:processed", nil},
 	} {
 		t.Run(test.query, func(t *testing.T) {
 			var want []string

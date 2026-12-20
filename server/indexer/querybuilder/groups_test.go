@@ -126,7 +126,7 @@ func TestEscapedWildcardsStayWithinTerms(t *testing.T) {
 		"plain":   {"url": "https://example.com/type:projectnotes"},
 		"words":   {"title": "project* with other notes"},
 	})
-	for _, input := range []string{`type:project\**`, `title:project\**notes`} {
+	for _, input := range []string{`type\:project\**`, `title:project\**notes`} {
 		t.Run(input, func(t *testing.T) { assertGroupMatches(t, idx, input, []string{"literal"}) })
 	}
 }

@@ -79,6 +79,11 @@ Close every quote and group, supply a value after a field name, and put a term o
 rejected. Quote literal operators or escape punctuation, for example `"OR"` or `\(example\)`.
 Invalid URL regular expressions also report an error.
 
+Nogon checks document types, visit counts, user IDs, dates, site names, language tags, and
+`has:` fields, including values inside groups and exclusions. For example, `type:pdf` and
+`added:>2026-02-29` report errors. To search for the text itself, quote the whole expression
+as `"type:pdf"` or escape the colon as `type\:pdf`.
+
 Search, update, and delete operations reject these invalid queries. In the web and terminal
 clients, correct the query to resume searching. Text containing an unknown field name, such
 as `unknown:value`, remains ordinary search text.
@@ -142,7 +147,7 @@ Missing values, null, empty strings, whitespace only strings, and empty collecti
 absent. Numeric zero and boolean false count as present. Arrays and nested metadata objects
 count as present when they contain at least one nonempty stored value. For example,
 `has:metadata.author.name` checks a nested author name. Field names and metadata keys are
-case sensitive. Unsupported field names match no documents.
+case sensitive. Unsupported fields such as `has:processed` report an error.
 
 Both filters support negation and alternatives:
 
@@ -212,7 +217,9 @@ Finds web pages (indexed from URLs).
 visits:10..
 ```
 
-Finds pages visited 10 or more times.
+Finds pages visited 10 or more times. Visit counts and user IDs must be whole numbers from
+0 to 9007199254740991. Write ranges in increasing order, such as `visits:2..4`. Put the minus
+sign before the field to exclude a value, as in `-visits:1`.
 
 ```textplain
 updated:>90d

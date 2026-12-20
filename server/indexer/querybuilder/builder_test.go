@@ -467,9 +467,14 @@ func Test_build_type_remote(t *testing.T) {
 	}
 }
 
-func Test_build_unknown_type_falls_through(t *testing.T) {
-	// Unknown type value: should not panic, treated as a plain word.
-	buildBoolQ(t, "type:nonexistent")
+func TestLiteralFilterSearch(t *testing.T) {
+	idx := newRankingTestIndex(t, map[string]map[string]string{
+		"literal": {"title": "type:pdf"},
+		"other":   {"title": "PDF guide"},
+	})
+	for _, input := range []string{`"type:pdf"`, `type\:pdf`} {
+		assertGroupMatches(t, idx, input, []string{"literal"})
+	}
 }
 
 func Test_build_user_id(t *testing.T) {
@@ -544,11 +549,11 @@ func Test_build_relative_time_comparisons(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.field+test.value, func(t *testing.T) {
-			q, ok := buildTimeQuery(test.field, test.value, now)
+			filter, ok := parseTimeFilter(test.field, test.value, now)
 			if !ok {
-				t.Fatalf("buildTimeQuery(%q, %q) was not accepted", test.field, test.value)
+				t.Fatalf("parseTimeFilter(%q, %q) was not accepted", test.field, test.value)
 			}
-			nq := asNumericRange(t, q)
+			nq := asNumericRange(t, filter.query())
 			if nq.FieldVal != test.field {
 				t.Fatalf("field = %q, want %q", nq.FieldVal, test.field)
 			}
@@ -582,11 +587,11 @@ func Test_build_absolute_date_comparisons(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.field+test.value, func(t *testing.T) {
-			q, ok := buildTimeQuery(test.field, test.value, time.Time{})
+			filter, ok := parseTimeFilter(test.field, test.value, time.Time{})
 			if !ok {
-				t.Fatalf("buildTimeQuery(%q, %q) was not accepted", test.field, test.value)
+				t.Fatalf("parseTimeFilter(%q, %q) was not accepted", test.field, test.value)
 			}
-			nq := asNumericRange(t, q)
+			nq := asNumericRange(t, filter.query())
 			if nq.FieldVal != test.field {
 				t.Fatalf("field = %q, want %q", nq.FieldVal, test.field)
 			}
@@ -627,7 +632,7 @@ func Test_build_relative_time_filter_is_field_specific(t *testing.T) {
 	}
 }
 
-func Test_build_invalid_time_filter_falls_through(t *testing.T) {
+func TestInvalidTimeFilter(t *testing.T) {
 	for _, test := range []struct {
 		field string
 		value string
@@ -643,8 +648,8 @@ func Test_build_invalid_time_filter_falls_through(t *testing.T) {
 		{field: "updated", value: "<2026-04-31"},
 		{field: "added", value: ">=2026-04-28T10:30:00Z"},
 	} {
-		if _, ok := buildTimeQuery(test.field, test.value, time.Now()); ok {
-			t.Errorf("buildTimeQuery(%q, %q) was accepted", test.field, test.value)
+		if _, ok := parseTimeFilter(test.field, test.value, time.Now()); ok {
+			t.Errorf("parseTimeFilter(%q, %q) was accepted", test.field, test.value)
 		}
 	}
 }

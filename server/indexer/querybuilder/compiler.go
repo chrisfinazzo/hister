@@ -5,16 +5,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/blevesearch/bleve/v2"
 	"github.com/blevesearch/bleve/v2/search/query"
 )
 
-func buildExpression(root *expression, now time.Time, anchored bool) query.Query {
-	compiled := rankedExpression(root, now, nil)
+func buildExpression(root *expression, anchored bool) query.Query {
+	compiled := rankedExpression(root, nil)
 	if anchored || containsPhraseOrGroup(root) {
-		return &languageQuery{Query: compiled, root: root, now: now, anchored: anchored}
+		return &languageQuery{Query: compiled, root: root, anchored: anchored}
 	}
 	return compiled
 }
@@ -26,8 +25,8 @@ func containsPhraseOrGroup(e *expression) bool {
 	return slices.ContainsFunc(e.children, containsPhraseOrGroup)
 }
 
-func rankedExpression(root *expression, now time.Time, checks map[*expression]storedTextCheck) query.Query {
-	compiled := compileExpression(root, "", now, checks)
+func rankedExpression(root *expression, checks map[*expression]storedTextCheck) query.Query {
+	compiled := compileExpression(root, checks)
 	switch compiled.(type) {
 	case *query.MatchAllQuery, *query.MatchNoneQuery:
 		return compiled
@@ -52,14 +51,14 @@ func rankedExpression(root *expression, now time.Time, checks map[*expression]st
 	return q
 }
 
-func compileExpression(e *expression, field string, now time.Time, checks map[*expression]storedTextCheck) query.Query {
+func compileExpression(e *expression, checks map[*expression]storedTextCheck) query.Query {
 	switch e.kind {
 	case expressionAll:
 		return query.NewMatchAllQuery()
 	case expressionNone:
 		return query.NewMatchNoneQuery()
 	case expressionTerm, expressionPhrase:
-		q := buildValueQuery(field, e, now)
+		q := buildValueQuery(e)
 		if check, ok := checks[e]; ok {
 			if !check.hasIndexedWords {
 				q = nil
@@ -68,23 +67,23 @@ func compileExpression(e *expression, field string, now time.Time, checks map[*e
 		}
 		return q
 	case expressionField:
-		return compileExpression(e.children[0], e.value, now, checks)
+		return compileExpression(e.children[0], checks)
 	case expressionNot:
-		return query.NewBooleanQuery(nil, nil, []query.Query{compileExpression(e.children[0], field, now, checks)})
+		return query.NewBooleanQuery(nil, nil, []query.Query{compileExpression(e.children[0], checks)})
 	case expressionOr:
 		children := make([]query.Query, len(e.children))
 		for i, child := range e.children {
-			children[i] = compileExpression(child, field, now, checks)
+			children[i] = compileExpression(child, checks)
 		}
 		return bleve.NewDisjunctionQuery(children...)
 	case expressionAnd:
-		return compileConjunction(e, field, now, checks)
+		return compileConjunction(e, checks)
 	default:
 		return query.NewMatchNoneQuery()
 	}
 }
 
-func compileConjunction(e *expression, field string, now time.Time, checks map[*expression]storedTextCheck) query.Query {
+func compileConjunction(e *expression, checks map[*expression]storedTextCheck) query.Query {
 	var required, excluded []query.Query
 	var verify []storedTextCheck
 	for _, child := range e.children {
@@ -92,7 +91,7 @@ func compileConjunction(e *expression, field string, now time.Time, checks map[*
 		if negative {
 			child = child.children[0]
 		}
-		q := compileExpression(child, field, now, checks)
+		q := compileExpression(child, checks)
 		// Check stored text only after the other required clauses have selected
 		// candidates. Combine checks so each candidate document is loaded once.
 		if stored, ok := q.(*storedTextQuery); ok {

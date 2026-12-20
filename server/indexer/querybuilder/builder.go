@@ -24,7 +24,7 @@ var (
 
 const MaxURLRegexpLength = 4096
 
-// BuildValidated rejects malformed syntax and URL regular expressions before
+// BuildValidated rejects malformed syntax and invalid filter values before
 // compiling the query. It never falls back to a different query language.
 func BuildValidated(s string) (query.Query, error) {
 	plan, err := BuildSearch(s, false)
@@ -51,14 +51,13 @@ func BuildSearch(s string, semantic bool) (SearchPlan, error) {
 	if err != nil {
 		return SearchPlan{}, err
 	}
-	root = simplifyExpression(root, "")
-	now := time.Now()
-	plan := SearchPlan{Keyword: buildExpression(root, now, false)}
+	root = simplifyExpression(root)
+	plan := SearchPlan{Keyword: buildExpression(root, false)}
 	if semantic && !hasDocumentID(tokens) {
 		terms, filter := root.splitSemantic(nil)
 		plan.SemanticText = strings.Join(terms, " ")
 		if plan.SemanticText != "" && filter != nil {
-			plan.SemanticFilter = buildExpression(filter, now, true)
+			plan.SemanticFilter = buildExpression(filter, true)
 		}
 	}
 	return plan, nil
@@ -121,7 +120,7 @@ func RemoveStandaloneWildcards(s string) string {
 	if err != nil {
 		return s
 	}
-	return simplifyExpression(root, "").embeddingText()
+	return simplifyExpression(root).embeddingText()
 }
 
 func createCombinedMatchQuery(s string, boost float64) query.Query {
@@ -262,11 +261,7 @@ func buildLanguageQuery(field searchschema.FieldDefinition, value string) query.
 			tags = []string{value}
 		}
 	} else {
-		resolved, err := languages.Resolve(value)
-		if err != nil {
-			return query.NewMatchNoneQuery()
-		}
-		tags = languages.StoredTags(resolved.Tag)
+		tags = languages.StoredTags(value)
 	}
 	queries := make([]query.Query, 0, len(tags))
 	for _, tag := range tags {
@@ -296,45 +291,6 @@ func buildQuotedFieldQuery(field, v string) query.Query {
 		return q
 	}
 	return buildFieldQuery(field, v)
-}
-
-func buildNumericRangeQuery(field searchschema.FieldDefinition, v string) (query.Query, bool) {
-	parseBound := func(s string) (*float64, bool) {
-		if s == "" {
-			return nil, true
-		}
-		n, err := strconv.ParseFloat(s, 64)
-		if err != nil {
-			return nil, false
-		}
-		return &n, true
-	}
-
-	var min, max *float64
-	if before, after, ok := strings.Cut(v, ".."); ok {
-		var valid bool
-		min, valid = parseBound(before)
-		if !valid {
-			return nil, false
-		}
-		max, valid = parseBound(after)
-		if !valid {
-			return nil, false
-		}
-	} else {
-		n, err := strconv.ParseFloat(v, 64)
-		if err != nil {
-			return nil, false
-		}
-		min = &n
-		max = &n
-	}
-	if min == nil && max == nil {
-		return nil, false
-	}
-	q := bleve.NewNumericRangeInclusiveQuery(min, max, new(true), new(true))
-	q.SetField(field.IndexField)
-	return q, true
 }
 
 func parseRelativeTimeFilter(v string) (string, int64, bool) {
@@ -382,29 +338,35 @@ func parseAbsoluteDateFilter(v string) (string, int64, bool) {
 // BuildTimestampRange creates a numeric timestamp range for an indexed time
 // field. It is shared by query syntax and legacy structured API parameters.
 func BuildTimestampRange(field string, min, max *int64, minInclusive, maxInclusive bool) (query.Query, bool) {
+	filter, ok := timestampFilter(field, min, max, minInclusive, maxInclusive)
+	if !ok {
+		return nil, false
+	}
+	return filter.query(), true
+}
+
+func timestampFilter(field string, min, max *int64, minInclusive, maxInclusive bool) (*numericFilter, bool) {
 	definition, ok := searchschema.Field(field)
 	if !ok || definition.Kind != searchschema.FieldKindTime || (min == nil && max == nil) {
 		return nil, false
 	}
-	var minValue, maxValue *float64
+	filter := &numericFilter{field: definition.IndexField, inclusiveMin: minInclusive, inclusiveMax: maxInclusive}
 	if min != nil {
-		minValue = new(float64)
-		*minValue = float64(*min)
+		filter.min = new(float64(*min))
 	}
 	if max != nil {
-		maxValue = new(float64)
-		*maxValue = float64(*max)
+		filter.max = new(float64(*max))
 	}
-	q := bleve.NewNumericRangeInclusiveQuery(minValue, maxValue, &minInclusive, &maxInclusive)
-	q.SetField(definition.IndexField)
-	return q, true
+	return filter, true
 }
 
-func buildTimeQuery(fieldName, v string, now time.Time) (query.Query, bool) {
-	field, ok := searchschema.Field(fieldName)
-	if !ok || field.Kind != searchschema.FieldKindTime {
-		return nil, false
-	}
+func (f *numericFilter) query() query.Query {
+	q := bleve.NewNumericRangeInclusiveQuery(f.min, f.max, &f.inclusiveMin, &f.inclusiveMax)
+	q.SetField(f.field)
+	return q
+}
+
+func parseTimeFilter(fieldName, v string, now time.Time) (*numericFilter, bool) {
 	comparison, durationSeconds, relative := parseRelativeTimeFilter(v)
 	var cutoff int64
 	if relative {
@@ -445,7 +407,7 @@ func buildTimeQuery(fieldName, v string, now time.Time) (query.Query, bool) {
 	default:
 		return nil, false
 	}
-	return BuildTimestampRange(field.Name, min, max, minInclusive, maxInclusive)
+	return timestampFilter(fieldName, min, max, minInclusive, maxInclusive)
 }
 
 // Matches exact phrases without stopwords
@@ -465,48 +427,30 @@ func createMatchPhraseQuery(s string, boost float64) query.Query {
 	return q
 }
 
-func buildValueQuery(fieldName string, e *expression, now time.Time) query.Query {
-	value, phrase := e.value, e.kind == expressionPhrase
+func buildValueQuery(e *expression) query.Query {
+	if e.numeric != nil {
+		return e.numeric.query()
+	}
+	fieldName, value, phrase := e.field, e.value, e.kind == expressionPhrase
 	if strings.HasPrefix(fieldName, "metadata.") {
 		q := bleve.NewTermQuery(value)
 		q.SetField(fieldName)
 		return q
 	}
-	var prefix string
-	if field, ok := searchschema.Field(fieldName); ok {
+	if fieldName != "" {
+		field, _ := searchschema.Field(fieldName)
 		switch field.Kind {
 		case searchschema.FieldKindDocumentID:
 			return bleve.NewDocIDQuery([]string{value})
 		case searchschema.FieldKindSite:
 			return buildSiteQuery(field, value)
 		case searchschema.FieldKindExists:
-			return buildPresenceQuery(value)
+			return &presenceQuery{Field: value}
 		case searchschema.FieldKindRegexp:
 			return buildURLRegexpQuery(field, value)
-		case searchschema.FieldKindEnum:
-			if v, ok := searchschema.Value(field.ValueSet, value); ok {
-				q := bleve.NewNumericRangeQuery(v.Min, v.Max)
-				q.SetField(field.IndexField)
-				return q
-			}
-		case searchschema.FieldKindNumericRange:
-			if q, ok := buildNumericRangeQuery(field, value); ok {
-				return q
-			}
-		case searchschema.FieldKindTime:
-			if q, ok := buildTimeQuery(field.Name, value, now); ok {
-				return q
-			}
-		case searchschema.FieldKindInteger:
-			if number, err := strconv.ParseUint(value, 10, 64); err == nil {
-				v := float64(number)
-				q := bleve.NewNumericRangeInclusiveQuery(&v, &v, new(true), new(true))
-				q.SetField(field.IndexField)
-				return q
-			}
 		case searchschema.FieldKindText, searchschema.FieldKindKeyword:
 			if field.Phrase && e.requiresLiteralText() {
-				return buildLiteralTextQuery(field.IndexField, "", e)
+				return buildLiteralTextQuery(field.IndexField, e)
 			}
 			if len(e.literalWildcards) > 0 {
 				return buildEscapedFieldQuery(field, e)
@@ -516,13 +460,11 @@ func buildValueQuery(fieldName string, e *expression, now time.Time) query.Query
 			}
 			return buildFieldQuery(field.Name, value)
 		}
-		// Unknown values keep the existing fallback to ordinary search text.
-		prefix = fieldName + ":"
+		return query.NewMatchNoneQuery()
 	}
 	if e.requiresLiteralText() {
-		return buildLiteralTextQuery("", prefix, e)
+		return buildLiteralTextQuery("", e)
 	}
-	value = prefix + value
 	if phrase {
 		return createMatchPhraseQuery(value, 1)
 	}

@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/blevesearch/bleve/v2/analysis"
 	"github.com/blevesearch/bleve/v2/analysis/token/stop"
@@ -23,7 +22,6 @@ import (
 type languageQuery struct {
 	query.Query
 	root *expression
-	now  time.Time
 	// Semantic candidate IDs provide an anchor even when the remaining
 	// filter consists of a single stopword such as title:the.
 	anchored bool
@@ -40,11 +38,11 @@ func (q *languageQuery) Searcher(ctx context.Context, reader index.IndexReader, 
 				beforeStop := *analyzer
 				beforeStop.TokenFilters = analyzer.TokenFilters[:i]
 				plan := stopwordPlan{beforeStop: beforeStop, stops: stops, anchored: q.anchored}
-				if err := plan.collect(q.root, ""); err != nil {
+				if err := plan.collect(q.root); err != nil {
 					return nil, err
 				}
 				if plan.anchored && len(plan.checks) > 0 {
-					candidate = rankedExpression(q.root, q.now, plan.checks)
+					candidate = rankedExpression(q.root, plan.checks)
 				}
 				break
 			}
@@ -62,20 +60,18 @@ type stopwordPlan struct {
 
 // An index with only unquoted stopwords in the query retains its indexed URL
 // and domain matches. A quoted phrase explicitly requests positional evidence.
-func (p *stopwordPlan) collect(e *expression, field string) error {
+func (p *stopwordPlan) collect(e *expression) error {
 	switch e.kind {
-	case expressionField:
-		return p.collect(e.children[0], e.value)
-	case expressionAnd, expressionOr, expressionNot:
+	case expressionField, expressionAnd, expressionOr, expressionNot:
 		for _, child := range e.children {
-			if err := p.collect(child, field); err != nil {
+			if err := p.collect(child); err != nil {
 				return err
 			}
 		}
 		return nil
 	case expressionTerm, expressionPhrase:
-		if field == "" || field == "text" || field == "title" {
-			return p.addText(e, field)
+		if e.field == "" || e.field == "text" || e.field == "title" {
+			return p.addText(e, e.field)
 		}
 	}
 	p.anchored = true
@@ -137,14 +133,13 @@ var (
 	endsWithWord   = regexp.MustCompile(`[\pL\pN\pM]$`)
 )
 
-func buildLiteralTextQuery(field, prefix string, e *expression) query.Query {
+func buildLiteralTextQuery(field string, e *expression) query.Query {
 	pattern := regexp.QuoteMeta(e.value)
 	if e.kind == expressionTerm {
 		if mixed, hasStar := wildcardRegexp(e.value, e.literalWildcards, `\S`); hasStar {
 			pattern = mixed
 		}
 	}
-	pattern = regexp.QuoteMeta(prefix) + pattern
 	check := storedTextCheck{field: field}
 	var err error
 	if field == "" && e.kind == expressionTerm {
@@ -155,7 +150,7 @@ func buildLiteralTextQuery(field, prefix string, e *expression) query.Query {
 	}
 	// Addresses match substrings. In prose, keep word boundaries at the
 	// edges of a term so that "C++" does not also match "ABC++".
-	if startsWithWord.MatchString(prefix + e.value) {
+	if startsWithWord.MatchString(e.value) {
 		pattern = `(^|[^\pL\pN\pM])` + pattern
 	}
 	if endsWithWord.MatchString(e.value) {
