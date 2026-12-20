@@ -274,6 +274,34 @@ func TestBasicSearchLoadsAppStylesheetsWithoutJavaScript(t *testing.T) {
 	}
 }
 
+func TestBasicSearchOffersOptionalFieldCorrection(t *testing.T) {
+	cfg, handler := newPublicTokenTestServer(t)
+	cfg.App.RedirectOnNoResults = false
+	const input = `titel:"notes & <draft>"`
+	const corrected = `title:"notes & <draft>"`
+	for _, enabled := range []bool{false, true} {
+		cfg.App.ShowSuggestions = enabled
+		rec := testutil.ServeHTTP(t, handler, http.MethodGet, "/basic?sort=date&q="+url.QueryEscape(input), nil, nil)
+		page, err := goquery.NewDocumentFromReader(rec.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK || page.Find("input[name=q]").AttrOr("value", "") != input {
+			t.Fatalf("expected the original query to stay editable for %q", input)
+		}
+		link := page.Find("main p a")
+		if !enabled {
+			if link.Length() != 0 {
+				t.Error("disabled suggestions showed a correction")
+			}
+			continue
+		}
+		if link.Text() != corrected || link.AttrOr("href", "") != "/basic?q="+url.QueryEscape(corrected)+"&sort=date" {
+			t.Errorf("unexpected correction %q at %q", link.Text(), link.AttrOr("href", ""))
+		}
+	}
+}
+
 func TestBasicSearchRequiresSignInOnPrivateInstances(t *testing.T) {
 	cfg, handler := newTokenTestServer(t, false)
 	if err := model.UpdateHistory(0, "almanac", "https://example.com/private", "Private notes"); err != nil {

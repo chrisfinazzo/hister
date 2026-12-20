@@ -241,6 +241,11 @@
           range or <code>-visits:1</code> to exclude pages with one visit. To find the words
           <code>type:pdf</code> in a page, quote the whole expression as <code>"type:pdf"</code>.
         </p>
+        <p class="section-intro">
+          Turn on <strong>Show suggestions</strong> in Actions to see possible corrections for
+          mistyped fields. For example, <code>domian:example.org</code> searches as text until you
+          select <code>domain:example.org</code>.
+        </p>
         {@render queryExamples(basicExamples)}
         <div class="mt-4">
           {@render docLink('query-language#combining-query-types', 'Combining queries')}

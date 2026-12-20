@@ -610,6 +610,7 @@ var basicSearchPage = template.Must(template.New("basic").Funcs(template.FuncMap
 <main class="basic-search">
 {{template "form" .}}
 {{with .Error}}<p role="alert">{{.}}</p>{{end}}
+{{with .SuggestionURL}}<p>Did you mean <a href="{{.}}">{{$.Results.QuerySuggestion}}</a>?</p>{{end}}
 {{with .Results}}
   {{if or .History .Documents}}
   <ol>
@@ -814,11 +815,12 @@ func serveBasicSearch(c *webContext, stylesheets []string) {
 	pageKey := params.Get("page_key")
 	page := struct {
 		basicSearchForm
-		Stylesheets []string
-		Continued   bool
-		NextPage    string
-		Error       string
-		Results     *indexer.Results
+		Stylesheets   []string
+		Continued     bool
+		SuggestionURL string
+		NextPage      string
+		Error         string
+		Results       *indexer.Results
 	}{
 		basicSearchForm: newBasicSearchForm(c, params),
 		Stylesheets:     stylesheets,
@@ -850,6 +852,11 @@ func serveBasicSearch(c *webContext, stylesheets []string) {
 			} else if c.Config.App.RedirectOnNoResults && len(results.Documents) == 0 && len(results.History) == 0 {
 				redirectExternalSearch(c, page.Query)
 				return
+			}
+			if !page.Continued && c.Config.App.ShowSuggestions && results.QuerySuggestion != "" {
+				page.SuggestionURL = basicSearchURL(c.Config.BasePathPrefix(), url.Values{
+					"q": {results.QuerySuggestion}, "sort": {page.Sort},
+				})
 			}
 			if results.PageKey != "" {
 				next := url.Values{"q": {page.Query}, "page_key": {results.PageKey}}
@@ -1003,7 +1010,7 @@ func doSearch(idx *indexer.Indexer, query *indexer.Query, rules *config.Rules, u
 				populatePriorityResultDetails(h, d)
 			}
 		}
-		if oq != "" {
+		if oq != "" && res.QuerySuggestion == "" {
 			res.QuerySuggestion = model.GetQuerySuggestion(userID, oq)
 		}
 	}
@@ -1045,8 +1052,11 @@ func populatePriorityResultDetails(h *model.URLCount, d *document.Document) {
 }
 
 func searchIndex(idx *indexer.Indexer, query *indexer.Query, rules *config.Rules, userID uint) (*indexer.Results, error) {
+	original := query.Text
+	var aliases config.Aliases
 	if rules != nil {
-		expanded, err := querybuilder.ExpandAliases(query.Text, rules.Aliases)
+		aliases = rules.Aliases
+		expanded, err := querybuilder.ExpandAliases(original, aliases)
 		if err != nil {
 			return nil, err
 		}
@@ -1056,7 +1066,11 @@ func searchIndex(idx *indexer.Indexer, query *indexer.Query, rules *config.Rules
 	if rules != nil && rules.Priority != nil {
 		query.PriorityPatterns = rules.Priority.ReStrs
 	}
-	return idx.Search(query)
+	res, err := idx.Search(query)
+	if err == nil && !query.MatchAll && !query.FacetsOnly {
+		res.QuerySuggestion = querybuilder.SuggestFieldCorrection(original, aliases)
+	}
+	return res, err
 }
 
 func formatSearchDuration(duration time.Duration) string {

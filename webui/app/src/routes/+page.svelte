@@ -176,7 +176,6 @@
   let compositionEndPending = $state(false);
   let compositionEndFrame: number | undefined;
   let compositionStartedOnHome = $state(false);
-  let autocomplete = $state('');
   let queryCursor = $state(0);
   let querySuggestionOpen = $state(false);
   let querySuggestionIndex = $state(0);
@@ -244,6 +243,9 @@
   });
   const searchPending = $derived(
     !!query && (searchInProgress || currentSearchMessage !== completedSearchMessage),
+  );
+  const autocomplete = $derived(
+    query && !searchPending ? (lastResults?.query_suggestion ?? '') : '',
   );
   const isSearchLoading = $derived(searchPending && connectionState !== 'disconnected');
 
@@ -931,10 +933,7 @@
       query = queryFromSearchParams(params);
       lastPushedEmpty = !query;
       if (query && connected) sendQuery();
-      if (!query) {
-        autocomplete = '';
-        lastResults = null;
-      }
+      if (!query) lastResults = null;
     });
   }
 
@@ -956,7 +955,6 @@
     lastResults = { ...res, documents: res.documents ?? [] };
     searchInProgress = false;
     completedSearchMessage = request.message;
-    autocomplete = res.query_suggestion || '';
     highlightIdx = 0;
     if (!isComposing) resultsShown = true;
   }
@@ -1664,7 +1662,6 @@
       completedSearchMessage = '';
       latestSearchRequest = 0;
       pendingPageRequest = 0;
-      autocomplete = '';
       lastResults = null;
     }
   });

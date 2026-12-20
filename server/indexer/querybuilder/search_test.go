@@ -38,6 +38,44 @@ func TestSearchPlanSemanticText(t *testing.T) {
 	}
 }
 
+func TestSuggestFieldCorrection(t *testing.T) {
+	aliases := map[string]string{"work": "domain:work.test", "labl:mine": "label:saved"}
+	for _, tt := range []struct{ input, want string }{
+		{"domian:example.org", "domain:example.org"},
+		{"doman:example.org", "domain:example.org"},
+		{"dommain:example.org", "domain:example.org"},
+		{"domxin:example.org", "domain:example.org"},
+		{"work 世界\t(-langauge:en|language:fr)  sort:date", "work 世界\t(-language:en|language:fr)  sort:date"},
+		{"NOT titel:\"hello world\" other", "NOT title:\"hello world\" other"},
+		{"lable:project\\**", "label:project\\**"},
+		{"doman:(example.com OR example.org)", "domain:(example.com OR example.org)"},
+		{"visis: 2..4", "visits: 2..4"},
+		{"labl:mine titel:guide", "labl:mine title:guide"},
+		{"doman:example.org titel:guide", "domain:example.org titel:guide"},
+		{"tite:guide", ""}, // Both title and site are one edit away.
+		{"unknown:value", ""},
+		{"labl:mine", ""},
+		{"\"doman:literal\" doman\\:literal \\doman:literal", ""},
+		{"title:doman:example.org title:(guide OR doman:example.org)", ""},
+		{"url:https://example.com/doman:x url_re:foo|titel:guide", ""},
+		{"metadata.titel:guide add_count:2 sort:date", ""},
+		{"https://example.com doman://example.org C:\\docs", ""},
+		{"urn:example:animal", ""},
+		{"ulr:https://example.org/a", "url:https://example.org/a"},
+		{"url_er:[", ""},
+		{"typ:pdf", ""},
+		{"-visis:9..2", ""},
+		{"doman:", ""},
+		{"titel:\"unfinished", ""},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			if got := SuggestFieldCorrection(tt.input, aliases); got != tt.want {
+				t.Errorf("suggestion = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestExpandAliases(t *testing.T) {
 	aliases := map[string]string{
 		"work":      "domain:a.test OR domain:b.test",

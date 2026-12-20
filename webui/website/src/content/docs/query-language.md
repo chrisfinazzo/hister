@@ -88,6 +88,11 @@ Search, update, and delete operations reject these invalid queries. In the web a
 clients, correct the query to resume searching. Text containing an unknown field name, such
 as `unknown:value`, remains ordinary search text.
 
+With **Show suggestions** enabled in **Actions**, typing `domian:example.org` can suggest
+`domain:example.org`. Select the suggestion to use the filter. Your original query keeps running
+until you accept the correction. Nogon suggests one field at a time and skips ambiguous spellings,
+quoted text, and field values.
+
 ## Field-Specific Searches
 
 You can search within specific fields using the `field:value` syntax:

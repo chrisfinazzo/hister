@@ -260,6 +260,10 @@ func startSearch(m *model.Model, extra ...tea.Cmd) tea.Cmd {
 		m.IsSearching = true
 		cmds = append(cmds, m.Spinner.Tick)
 	}
+	if m.Results != nil && m.Results.QuerySuggestion != "" {
+		m.Results.QuerySuggestion = ""
+		render.RefreshViewport(m)
+	}
 	return tea.Batch(cmds...)
 }
 

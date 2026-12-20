@@ -34,6 +34,49 @@ test('search keeps edits and focus from before the app loads', async ({ page }) 
   await expect(page).toHaveURL((url) => url.searchParams.get('q') === 'edited tide tables');
 });
 
+test('a field correction waits for acceptance and tracks edits to the query', async ({ page }) => {
+  await mockAPI(page, { config: { showSuggestions: true, hotkeys: { tab: 'autocomplete' } } });
+  const first = 'guide domian:example.com';
+  const edited = first + ' notes';
+  const corrected = 'guide domain:example.com notes';
+  const { promise: pending, resolve: resume } = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  await page.routeWebSocket('**/search', (socket) => {
+    socket.onMessage(async (message) => {
+      const query = JSON.parse(String(message));
+      requests.push(query.text);
+      if (query.text === edited) await pending;
+      socket.send(
+        JSON.stringify({
+          query,
+          documents: [],
+          history: [],
+          total: 0,
+          query_suggestion: query.text.replace('domian:', 'domain:'),
+        }),
+      );
+    });
+  });
+  await page.goto('/?q=' + encodeURIComponent(first));
+  const input = page.getByRole('searchbox');
+  await input.focus();
+  const option = page.getByRole('option').filter({ hasText: 'domain:example.com' });
+  await expect(option).toBeVisible();
+  await expect(input).toHaveValue(first);
+  try {
+    await input.fill(edited);
+    await expect.poll(() => requests.at(-1)).toBe(edited);
+    await expect(option).toHaveCount(0);
+  } finally {
+    resume();
+  }
+  await expect(option).toContainText(corrected);
+  await expect(input).toHaveValue(edited);
+  await input.press('Tab');
+  await expect(input).toHaveValue(corrected);
+  await expect.poll(() => requests.at(-1)).toBe(corrected);
+});
+
 test('query errors are visible and clear after correcting the query', async ({ page }) => {
   await mockAPI(page);
   await page.routeWebSocket('**/search', (socket) => {

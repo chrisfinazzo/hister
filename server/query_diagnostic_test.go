@@ -9,12 +9,69 @@ import (
 	"testing"
 	"time"
 
+	"github.com/asciimoo/nogon/config"
+	"github.com/asciimoo/nogon/server/document"
 	"github.com/asciimoo/nogon/server/indexer"
 	"github.com/asciimoo/nogon/server/model"
 	"github.com/asciimoo/nogon/server/testutil"
 
 	"github.com/gorilla/websocket"
 )
+
+func TestSearchSuggestsFieldCorrectionWithoutChangingMatches(t *testing.T) {
+	_, handler, idx, _ := newUserDeletionTestServer(t)
+	for _, doc := range []*document.Document{
+		{URL: "https://a.test/", Domain: "a.test", Title: "domian:granite", Processed: true},
+		{URL: "https://granite/", Domain: "granite", Title: "Field match", Processed: true},
+	} {
+		if err := idx.Add(doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ input, suggestion, domain string }{
+		{"domian:granite", "domain:granite", "a.test"},
+		{"domain:granite", "", "granite"},
+	} {
+		rec := testutil.ServeHTTP(t, handler, http.MethodGet, "/search?format=json&q="+url.QueryEscape(tc.input), nil, nil)
+		var res indexer.Results
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &res) != nil {
+			t.Fatalf("search status %d: %s", rec.Code, rec.Body)
+		}
+		if res.Query == nil || res.Query.Text != tc.input || len(res.Documents) != 1 || res.Documents[0].Domain != tc.domain {
+			t.Fatalf("search for %q changed the query or matches: %s", tc.input, rec.Body)
+		}
+		if res.QuerySuggestion != tc.suggestion {
+			t.Errorf("suggestion for %q = %q, want %q", tc.input, res.QuerySuggestion, tc.suggestion)
+		}
+	}
+}
+
+func TestFieldSuggestionsPreservePersonalAliasesAndHistory(t *testing.T) {
+	_, handler, _, user := newUserDeletionTestServer(t)
+	if err := model.SaveUserRules(user.ID, &config.Rules{Aliases: config.Aliases{
+		"work": "label:internal", "titel:mine": "label:saved",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := model.UpdateHistory(user.ID, "work domian:example.org notes", "https://example.org/", "Notes"); err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{"Authorization": "Bearer " + user.Token}
+	for input, want := range map[string]string{
+		"work domian:example.org": "work domain:example.org",
+		"work":                    "work domian:example.org notes",
+		"titel:mine":              "",
+	} {
+		rec := testutil.ServeHTTP(t, handler, http.MethodGet, "/search?format=json&q="+url.QueryEscape(input), nil, headers)
+		var res indexer.Results
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &res) != nil {
+			t.Fatalf("search status %d: %s", rec.Code, rec.Body)
+		}
+		if res.QuerySuggestion != want {
+			t.Errorf("suggestion for %q = %q, want %q", input, res.QuerySuggestion, want)
+		}
+	}
+}
 
 func TestInvalidQueryHTTPResponses(t *testing.T) {
 	cfg, handler := newPublicTokenTestServer(t)

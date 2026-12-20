@@ -289,6 +289,19 @@ func TestEnterAcceptsNoResultQuerySuggestion(t *testing.T) {
 	}
 }
 
+func TestEnterKeepsEditsAfterFieldSuggestion(t *testing.T) {
+	m := handleTestModel(t)
+	m.TextInput.SetValue("domian:example.or")
+	m.TextInput.CursorEnd()
+	m.Results = &client.SearchResults{QuerySuggestion: "domain:example.or"}
+
+	Update(m, tea.KeyPressMsg(tea.Key{Code: 'g', Text: "g"}))
+	Update(m, tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	if got := m.TextInput.Value(); got != "domian:example.org" {
+		t.Fatalf("Enter replaced the edited query with %q", got)
+	}
+}
+
 func TestEnterAcceptsSuggestionInsteadOfRetainedResult(t *testing.T) {
 	m := handleTestModel(t)
 	m.TextInput.SetValue("wrod")

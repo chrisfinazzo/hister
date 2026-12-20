@@ -40,15 +40,15 @@ func ExpandMutationAliases(input string, aliases map[string]string) (string, err
 	return splitDirectives(expanded).QueryText(), nil
 }
 
-func (a *aliasExpander) expand(input string, path []string) (string, error) {
-	lexer := New(input)
-	var out strings.Builder
-	consumed, fieldDepth := 0, 0
+// Only bare words are eligible for aliases and field name suggestions.
+// Skip entire field groups, including quoted and negated values.
+func (lexer *Lexer) nextBareWord() (Token, bool) {
+	fieldDepth := 0
 	for {
 		field := lexer.pendingField != ""
 		token, err := lexer.NextToken()
 		if err != nil || token.Type == TokenEOF {
-			break // Leave syntax diagnostics to the parser of the expanded query.
+			return Token{}, false
 		}
 		if fieldDepth > 0 {
 			if lexer.depth < fieldDepth {
@@ -59,9 +59,17 @@ func (a *aliasExpander) expand(input string, path []string) (string, error) {
 		if field && token.Type == TokenLeftParen {
 			fieldDepth = lexer.depth
 		}
-		if field || token.Type != TokenWord || token.Value == "*" {
-			continue
+		if !field && token.Type == TokenWord && token.Value != "*" {
+			return token, true
 		}
+	}
+}
+
+func (a *aliasExpander) expand(input string, path []string) (string, error) {
+	lexer := New(input)
+	var out strings.Builder
+	consumed := 0
+	for token, ok := lexer.nextBareWord(); ok; token, ok = lexer.nextBareWord() {
 		value, ok := a.aliases[token.Value]
 		if !ok || string(lexer.input[token.start:token.end]) != token.Value {
 			continue
@@ -89,6 +97,80 @@ func (a *aliasExpander) expand(input string, path []string) (string, error) {
 	}
 	out.WriteString(string(lexer.input[consumed:]))
 	return out.String(), nil
+}
+
+// SuggestFieldCorrection offers a correction in the original query without
+// changing the expression used for matching or expanding the user's aliases.
+func SuggestFieldCorrection(input string, aliases map[string]string) string {
+	if !strings.Contains(input, ":") {
+		return ""
+	}
+	var fields []searchschema.FieldDefinition
+	lexer := New(input)
+	for token, ok := lexer.nextBareWord(); ok; token, ok = lexer.nextBareWord() {
+		if _, alias := aliases[token.Value]; alias {
+			continue
+		}
+		if !strings.Contains(token.Value, ":") {
+			continue
+		}
+		raw := string(lexer.input[token.start:token.end])
+		name, value, _ := strings.Cut(raw, ":")
+		if len(name) < 3 || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz_") != "" || strings.HasPrefix(value, "//") {
+			continue
+		}
+		if fields == nil {
+			fields = searchschema.Fields()
+		}
+		var correction string
+		for _, field := range fields {
+			if !field.Visible || !oneFieldEdit(name, field.Name) {
+				continue
+			}
+			if correction != "" {
+				correction = "" // More than one equally close field.
+				break
+			}
+			correction = field.Name
+		}
+		if correction == "" {
+			continue
+		}
+		suggestion := string(lexer.input[:token.start]) + correction + string(lexer.input[token.start+len(name):])
+		// Changing a word into a field can make its value invalid. Validate
+		// at most one candidate per request, without running another search.
+		expanded, err := ExpandAliases(suggestion, aliases)
+		if err != nil {
+			return ""
+		}
+		if _, err := BuildValidated(ParseSearch(expanded).QueryText()); err != nil {
+			return ""
+		}
+		return suggestion
+	}
+	return ""
+}
+
+// Field names are ASCII. Accept a single insertion, deletion, substitution
+// or adjacent transposition without allocating an edit distance matrix.
+func oneFieldEdit(a, b string) bool {
+	// For short names, only accept transpositions. For example, "urn:"
+	// is a common URI scheme one substitution away from "url:".
+	short := len(b) <= 3
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if len(b)-len(a) > 1 {
+		return false
+	}
+	for len(a) > 0 && a[0] == b[0] {
+		a, b = a[1:], b[1:]
+	}
+	if len(a) != len(b) {
+		return !short && a == b[1:]
+	}
+	return !short && len(a) > 0 && a[1:] == b[1:] ||
+		len(a) > 1 && a[0] == b[1] && a[1] == b[0] && a[2:] == b[2:]
 }
 
 // Parse definitions independently so an incomplete alias cannot consume the
