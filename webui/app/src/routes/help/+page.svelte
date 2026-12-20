@@ -242,9 +242,11 @@
           <code>type:pdf</code> in a page, quote the whole expression as <code>"type:pdf"</code>.
         </p>
         <p class="section-intro">
-          Turn on <strong>Show suggestions</strong> in Actions to see possible corrections for
-          mistyped fields. For example, <code>domian:example.org</code> searches as text until you
-          select <code>domain:example.org</code>.
+          Turn on <strong>Show suggestions</strong> in Actions to complete fields and values. In
+          <code>type:(web|re)</code>, put the cursor after <code>re</code> and choose
+          <code>remote</code> to keep both alternatives. You can also correct mistyped fields.
+          <code>domian:example.org</code> searches as text until you select
+          <code>domain:example.org</code>.
         </p>
         {@render queryExamples(basicExamples)}
         <div class="mt-4">

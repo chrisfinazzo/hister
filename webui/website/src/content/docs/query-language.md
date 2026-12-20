@@ -88,7 +88,13 @@ Search, update, and delete operations reject these invalid queries. In the web a
 clients, correct the query to resume searching. Text containing an unknown field name, such
 as `unknown:value`, remains ordinary search text.
 
-With **Show suggestions** enabled in **Actions**, typing `domian:example.org` can suggest
+## Search Suggestions
+
+Enable **Show suggestions** in **Actions** to complete a field or value at the cursor.
+In `type:(web|re)`, place the cursor after `re` and choose `remote` to get `type:(web|remote)`.
+Use the arrow keys to highlight a suggestion and press Tab to accept it.
+
+Typing `domian:example.org` can suggest
 `domain:example.org`. Select the suggestion to use the filter. Your original query keeps running
 until you accept the correction. Nogon suggests one field at a time and skips ambiguous spellings,
 quoted text, and field values.

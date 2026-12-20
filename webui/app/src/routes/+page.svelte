@@ -1260,8 +1260,13 @@
     handleQuerySelection(event);
   }
 
+  function handleQueryCursorChange(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    if (input.selectionStart !== queryCursor && !isComposing) handleQuerySelection(event);
+  }
+
   function selectQuerySuggestion(suggestion: QuerySuggestion) {
-    const applied = applyQuerySuggestion(query, queryCursor, suggestion);
+    const applied = applyQuerySuggestion(query, suggestion);
     query = applied.query;
     queryCursor = applied.cursor;
     querySuggestionIndex = 0;
@@ -1963,6 +1968,7 @@
           oncompositionend={handleCompositionEnd}
           onfocus={handleQueryFocus}
           onselect={handleQuerySelection}
+          onselectionchange={handleQueryCursorChange}
           onclick={handleQuerySelection}
           onkeydown={handleQueryInputKeydown}
           class="font-inter text-text-brand placeholder:text-text-brand-muted h-full flex-1 border-0 bg-transparent p-0 text-lg font-medium shadow-none focus-visible:ring-0 md:text-2xl"
@@ -2835,6 +2841,7 @@
           oncompositionend={handleCompositionEnd}
           onfocus={handleQueryFocus}
           onselect={handleQuerySelection}
+          onselectionchange={handleQueryCursorChange}
           onclick={handleQuerySelection}
           onkeydown={handleQueryInputKeydown}
           class="peer font-inter text-text-brand placeholder:text-text-brand-muted h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-base font-medium shadow-none focus-visible:ring-0 md:text-2xl"

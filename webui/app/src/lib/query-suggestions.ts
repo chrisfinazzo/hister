@@ -3,8 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type { FacetsResult, TermCount } from '#lib/search.js';
-import { valuesForField } from '#lib/search-schema.js';
-import type { SearchCapabilities, SearchFieldDefinition } from '#lib/search-schema.js';
+import { literalQueryValue, removeQueryFilters } from './query-filters.js';
+import { queryTokenAt, queryTokens, type CompletionToken } from './query-tokens.js';
+import { valuesForField } from './search-schema.js';
+import type { SearchCapabilities, SearchFieldDefinition } from './search-schema.js';
 
 export type QuerySuggestionKind = 'alias' | 'facet' | 'field' | 'recent' | 'sort' | 'spelling';
 
@@ -15,15 +17,9 @@ export interface QuerySuggestion {
   label: string;
   detail: string;
   insertText: string;
-  replacement: 'query' | 'token';
+  replacement: 'query' | Pick<CompletionToken, 'start' | 'end'>;
   appendSpace?: boolean;
   keepOpen?: boolean;
-}
-
-interface QueryToken {
-  start: number;
-  end: number;
-  value: string;
 }
 
 interface QuerySuggestionOptions {
@@ -43,73 +39,38 @@ export interface FacetSuggestionContext {
   key: string;
 }
 
-function isWhitespace(value: string): boolean {
-  return /\s/.test(value);
-}
-
-function isInsideQuotes(query: string, cursor: number): boolean {
-  let quoted = false;
-  let escaped = false;
-  for (const char of query.slice(0, cursor)) {
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (char === '\\') {
-      escaped = true;
-      continue;
-    }
-    if (char === '"') quoted = !quoted;
-  }
-  return quoted;
-}
-
-export function queryTokenAt(query: string, cursor: number): QueryToken {
-  const safeCursor = Math.max(0, Math.min(cursor, query.length));
-  if (
-    safeCursor > 0 &&
-    isWhitespace(query[safeCursor - 1]) &&
-    (safeCursor === query.length || isWhitespace(query[safeCursor]))
-  ) {
-    return { start: safeCursor, end: safeCursor, value: '' };
-  }
-
-  let start = safeCursor;
-  let end = safeCursor;
-  while (start > 0 && !isWhitespace(query[start - 1])) start -= 1;
-  while (end < query.length && !isWhitespace(query[end])) end += 1;
-  return { start, end, value: query.slice(start, end) };
-}
-
 export function facetSuggestionContext(
   query: string,
   cursor: number,
   capabilities: SearchCapabilities,
 ): FacetSuggestionContext | null {
-  if (isInsideQuotes(query, cursor)) return null;
-  const token = queryTokenAt(query, cursor);
-  const match = token.value.match(/^-?([a-z_]+):(.*)$/i);
-  if (!match) return null;
-
-  const field = match[1].toLowerCase();
+  const token = queryTokenAt(query, cursor, capabilities);
+  if (!token?.field) return null;
+  const field = token.field;
   const facetName = capabilities.fields.find((definition) => definition.name === field)?.facet;
   const facet = capabilities.facets.find((definition) => definition.name === facetName);
   if (!facetName || !facet || facet.kind === 'date_ranges') return null;
-  const baseQuery = `${query.slice(0, token.start)} ${query.slice(token.end)}`
-    .replace(/\s+/g, ' ')
-    .trim();
-  const normalizedBase = baseQuery || '*';
+  // Only top level conjunctions constrain every match. Omit the whole
+  // group being edited, since a partial group can have an incomplete OR.
+  const clauses = queryTokens(query, capabilities);
+  const index = clauses.findIndex(({ start, end }) => start <= token.start && end >= token.end);
+  let baseQuery = '*';
+  if (index >= 0 && !clauses.some(({ text }) => text === 'OR' || text === '|')) {
+    let first = index;
+    while (clauses[first - 1]?.text === 'NOT') first--;
+    const range = { start: clauses[first].start, end: clauses[index].end };
+    baseQuery = removeQueryFilters(query, [range], capabilities) || '*';
+  }
   return {
-    baseQuery: normalizedBase,
+    baseQuery,
     facetName,
-    key: `${field}:${normalizedBase}`,
+    key: `${field}:${baseQuery}`,
   };
 }
 
 function fieldValueSuggestions(
   field: SearchFieldDefinition,
-  valueFragment: string,
-  tokenPrefix: string,
+  token: CompletionToken,
   capabilities: SearchCapabilities,
   facets?: FacetsResult | null,
 ): QuerySuggestion[] {
@@ -121,7 +82,7 @@ function fieldValueSuggestions(
   }));
   const values = mergeDefaultValues(facetValues, configuredValues);
 
-  const normalizedFragment = valueFragment.toLowerCase();
+  const normalizedFragment = token.fragment.toLowerCase();
   return values
     .filter(
       ({ term, label }) =>
@@ -135,8 +96,11 @@ function fieldValueSuggestions(
       kind: 'facet' as const,
       label: label ?? term,
       detail: count > 0 ? `${count} results` : `${field.name}:${term}`,
-      insertText: `${tokenPrefix}${field.name}:${term}`,
-      replacement: 'token' as const,
+      insertText: literalQueryValue(
+        term,
+        term.includes(':') || ['AND', 'OR', 'NOT'].includes(term),
+      ),
+      replacement: token,
       appendSpace: true,
     }));
 }
@@ -148,18 +112,13 @@ function mergeDefaultValues(values: TermCount[], defaults: TermCount[]): TermCou
 }
 
 function contextualValueSuggestions(
-  tokenValue: string,
+  token: CompletionToken,
   capabilities: SearchCapabilities,
   facets?: FacetsResult | null,
 ): QuerySuggestion[] | null {
-  const match = tokenValue.match(/^(-?)([a-z_]+):(.*)$/i);
-  if (!match) return null;
-
-  const tokenPrefix = match[1];
-  const field = match[2].toLowerCase();
-  const valueFragment = match[3];
-  if (field === capabilities.sort.field) {
-    const normalizedFragment = valueFragment.toLowerCase();
+  const sortPrefix = capabilities.sort.field + ':';
+  if (token.canSort && capabilities.sort.field && token.fragment.startsWith(sortPrefix)) {
+    const normalizedFragment = token.fragment.slice(sortPrefix.length).toLowerCase();
     return capabilities.sort.options
       .filter((option) => option.visible)
       .filter(
@@ -173,15 +132,16 @@ function contextualValueSuggestions(
         kind: 'sort' as const,
         label,
         detail: `${capabilities.sort.field}:${value}`,
-        insertText: `${tokenPrefix}${capabilities.sort.field}:${value}`,
-        replacement: 'token' as const,
+        insertText: `${sortPrefix}${value}`,
+        replacement: token,
         appendSpace: true,
       }));
   }
 
-  const definition = capabilities.fields.find((candidate) => candidate.name === field);
+  if (!token.field) return token.fragment.includes(':') ? [] : null;
+  const definition = capabilities.fields.find((candidate) => candidate.name === token.field);
   if (definition && (definition.facet || definition.valueSet)) {
-    return fieldValueSuggestions(definition, valueFragment, tokenPrefix, capabilities, facets);
+    return fieldValueSuggestions(definition, token, capabilities, facets);
   }
   return [];
 }
@@ -213,9 +173,9 @@ export function buildQuerySuggestions(options: QuerySuggestionOptions): QuerySug
     });
   }
 
-  if (isInsideQuotes(query, cursor)) return suggestions.slice(0, limit);
-  const token = queryTokenAt(query, cursor);
-  const contextual = contextualValueSuggestions(token.value, capabilities, facets);
+  const token = queryTokenAt(query, cursor, capabilities);
+  if (!token) return suggestions.slice(0, limit);
+  const contextual = contextualValueSuggestions(token, capabilities, facets);
   if (contextual !== null) return [...suggestions, ...contextual].slice(0, limit);
 
   const recentMatches = recentSearches
@@ -239,8 +199,7 @@ export function buildQuerySuggestions(options: QuerySuggestionOptions): QuerySug
     }));
   suggestions.push(...recentMatches);
 
-  const negated = token.value.startsWith('-');
-  const tokenFragment = (negated ? token.value.slice(1) : token.value).toLowerCase();
+  const tokenFragment = token.fragment.toLowerCase();
   const aliasMatches = Object.entries(aliases)
     .filter(([keyword]) => !tokenFragment || keyword.toLowerCase().includes(tokenFragment))
     .slice(0, 4)
@@ -250,8 +209,8 @@ export function buildQuerySuggestions(options: QuerySuggestionOptions): QuerySug
       kind: 'alias',
       label: keyword,
       detail: expansion,
-      insertText: `${negated ? '-' : ''}${keyword}`,
-      replacement: 'token',
+      insertText: keyword,
+      replacement: token,
       appendSpace: true,
     }));
   suggestions.push(...aliasMatches);
@@ -259,7 +218,7 @@ export function buildQuerySuggestions(options: QuerySuggestionOptions): QuerySug
   const searchFields = [
     ...capabilities.fields,
     {
-      name: capabilities.sort.field,
+      name: token.canSort ? capabilities.sort.field : '',
       label: capabilities.sort.label,
       description: capabilities.sort.description,
     },
@@ -278,8 +237,8 @@ export function buildQuerySuggestions(options: QuerySuggestionOptions): QuerySug
       kind: 'field',
       label,
       detail: description,
-      insertText: `${negated ? '-' : ''}${name}:`,
-      replacement: 'token',
+      insertText: `${name}:`,
+      replacement: token,
       keepOpen: true,
     }));
   suggestions.push(...fieldMatches);
@@ -288,23 +247,18 @@ export function buildQuerySuggestions(options: QuerySuggestionOptions): QuerySug
 
 export function applyQuerySuggestion(
   query: string,
-  cursor: number,
   suggestion: QuerySuggestion,
 ): { cursor: number; query: string } {
   if (suggestion.replacement === 'query') {
     return { query: suggestion.insertText, cursor: suggestion.insertText.length };
   }
 
-  const token = queryTokenAt(query, cursor);
-  const before = query.slice(0, token.start);
-  let after = query.slice(token.end);
+  const { start, end } = suggestion.replacement;
+  const after = query.slice(end);
   let insertion = suggestion.insertText;
-  if (suggestion.appendSpace) {
-    insertion += ' ';
-    after = after.replace(/^\s+/, '');
-  }
+  if (suggestion.appendSpace && !after) insertion += ' ';
   return {
-    query: `${before}${insertion}${after}`,
-    cursor: before.length + insertion.length,
+    query: query.slice(0, start) + insertion + after,
+    cursor: start + insertion.length + (suggestion.appendSpace && /^\s/.test(after) ? 1 : 0),
   };
 }

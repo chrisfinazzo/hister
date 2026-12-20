@@ -65,7 +65,7 @@ export function queryFilters(query: string, fields: string[], syntax?: QuerySynt
 
 export function removeQueryFilters(
   query: string,
-  filters: QueryFilter[],
+  filters: Pick<QueryFilter, 'start' | 'end'>[],
   syntax?: QuerySyntax,
 ): string {
   let remaining = query;

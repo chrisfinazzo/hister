@@ -1,8 +1,189 @@
 import { expect, test } from '@playwright/test';
+import { mockAPI } from './fixtures';
 import { queryFilters, removeQueryFilters, toggleQueryFilter } from '../../src/lib/query-filters';
 import { replaceTimeFilters, timeFilters } from '../../src/lib/time-filters';
 import { sortDirectiveFromQuery } from '../../src/lib/sort-directive';
 import { emptySearchCapabilities } from '../../src/lib/search-schema';
+import { queryTokenAt } from '../../src/lib/query-tokens';
+import {
+  applyQuerySuggestion,
+  buildQuerySuggestions,
+  facetSuggestionContext,
+} from '../../src/lib/query-suggestions';
+
+function suggestionOptions(query: string, cursor: number) {
+  const capabilities = emptySearchCapabilities();
+  capabilities.fields = [
+    { name: 'type', label: 'Type', description: '', kind: 'enum', valueSet: 'document_types' },
+    { name: 'title', label: 'Title', description: '', kind: 'text' },
+    { name: 'domain', label: 'Domain', description: '', kind: 'keyword', facet: 'domains' },
+    { name: 'url', label: 'URL', description: '', kind: 'keyword' },
+    { name: 'url_re', label: 'URL regexp', description: '', kind: 'regexp' },
+  ];
+  capabilities.sort = {
+    field: 'sort',
+    label: 'Sort',
+    description: '',
+    options: [{ value: 'date', label: 'Date', visible: true }],
+  };
+  capabilities.facets = [
+    { name: 'domains', label: 'Domains', queryField: 'domain', kind: 'terms', defaultSize: 10 },
+  ];
+  capabilities.valueSets.document_types = [
+    { value: 'web' },
+    { value: 'local' },
+    { value: 'remote' },
+  ];
+  return { query, cursor, capabilities, aliases: { reading: 'label:reading' }, recentSearches: [] };
+}
+
+test('completing a field in a group preserves adjacent alternatives and negation', () => {
+  const query = '🔎 (notes|-ty|guide) sort:date';
+  const cursor = query.indexOf('|guide');
+  const suggestions = buildQuerySuggestions(suggestionOptions(query, cursor));
+  const field = suggestions.find((item) => item.label === 'Type');
+  expect(field).toBeDefined();
+  expect(applyQuerySuggestion(query, field!)).toEqual({
+    query: '🔎 (notes|-type:|guide) sort:date',
+    cursor: '🔎 (notes|-type:'.length,
+  });
+});
+
+test('grouped values inherit their field and leave surrounding syntax untouched', () => {
+  for (const [prefix, suffix] of [
+    ['type:(web|', ') notes'],
+    ['NOT type: (web OR (-', '|local))'],
+    ['type:(web OR ', ''],
+    ['(title:guide|type:  ', ')'],
+    ['title:(notes OR type:', ')'],
+    ['-type:', '  guide'],
+  ]) {
+    const query = prefix + 're' + suffix;
+    const cursor = prefix.length + 2;
+    const suggestions = buildQuerySuggestions(suggestionOptions(query, cursor));
+    expect(
+      suggestions.map((item) => item.label),
+      query,
+    ).toEqual(['remote']);
+    const inserted = prefix + 'remote' + (suffix ? '' : ' ');
+    expect(applyQuerySuggestion(query, suggestions[0]), query).toEqual({
+      query: inserted + suffix,
+      cursor: inserted.length + (suffix.startsWith(' ') ? 1 : 0),
+    });
+  }
+});
+
+test('editing the middle of a value matches the typed prefix and replaces the whole value', () => {
+  const query = 'type:(web|reold) notes';
+  const [option] = buildQuerySuggestions(suggestionOptions(query, query.indexOf('old')));
+  expect(option?.label).toBe('remote');
+  expect(applyQuerySuggestion(query, option).query).toBe('type:(web|remote) notes');
+});
+
+test('only top level terms offer sort completions', () => {
+  for (const prefix of ['', '(guide|notes) ', 'title:(notes OR guide) ']) {
+    const query = prefix + 'sort:da';
+    const [option] = buildQuerySuggestions(suggestionOptions(query, query.length));
+    expect(applyQuerySuggestion(query, option).query).toBe(prefix + 'sort:date ');
+  }
+  for (const query of ['(sort:da', '(sor', 'NOT sort:da', '-sort:da', 'NOT sor', '-sor']) {
+    expect(buildQuerySuggestions(suggestionOptions(query, query.length)), query).toEqual([]);
+  }
+});
+
+test('literal content and completed groups never start a new completion', () => {
+  for (const query of [
+    '"literal (ty',
+    'title:(notes OR re',
+    'title:  re',
+    'metadata.author: re',
+    'notes\\|ty',
+    'notes\\ re',
+    'url:https://example.org/(ty',
+    'url_re:(title|ty',
+    'url_re:[(]domain:ex',
+    'domain:"word ex"',
+    'domain:ex\\|ty',
+    'type:(web|local)',
+    'domain:(example.com OR',
+    'type:("local" | "re',
+  ]) {
+    const options = suggestionOptions(query, query.length);
+    expect(buildQuerySuggestions(options), query).toEqual([]);
+    expect(facetSuggestionContext(query, query.length, options.capabilities), query).toBeNull();
+  }
+});
+
+test('an unquoted URL regexp ends at whitespace even when it contains a double quote', () => {
+  const query = 'url_re:[^"]+ type:(web|re)';
+  const { capabilities } = suggestionOptions(query, query.length - 1);
+  expect(queryTokenAt(query, query.length - 1, capabilities)).toMatchObject({
+    field: 'type',
+    fragment: 're',
+    start: query.lastIndexOf('re'),
+    end: query.length - 1,
+  });
+});
+
+test('a suggested facet value cannot introduce operators or wildcard matches', () => {
+  const query = 'domain:(old.test|)';
+  const options = suggestionOptions(query, query.length - 1);
+  for (const [term, expected] of [
+    ['a|b', '"a|b"'],
+    ['OR', '"OR"'],
+    ['test*', 'test\\*'],
+    ['title:a', '"title:a"'],
+  ]) {
+    const [option] = buildQuerySuggestions({
+      ...options,
+      facets: { terms: { domains: { terms: [{ term, count: 1 }] } } },
+    });
+    expect(applyQuerySuggestion(query, option).query).toBe(`domain:(old.test|${expected})`);
+  }
+});
+
+test('facet lookups omit the edited clause without leaving unfinished operators', () => {
+  for (const [query, expected] of [
+    ['domain:ex', '*'],
+    ['"a  b" AND NOT domain: ex sort:date', '"a  b" sort:date'],
+    ['guide -(type:web|domain:ex) title:notes', 'guide title:notes'],
+    ['domain:(old.test OR ex) AND notes', 'notes'],
+    ['guide domain:(old.test|ex', 'guide'],
+    ['title:notes OR domain:ex', '*'],
+  ]) {
+    const cursor = query.indexOf('ex') + 2;
+    const { capabilities } = suggestionOptions(query, cursor);
+    expect(facetSuggestionContext(query, cursor, capabilities), query).toMatchObject({
+      facetName: 'domains',
+      baseQuery: expected,
+    });
+  }
+});
+
+test('moving the cursor into a domain group completes only its current value', async ({ page }) => {
+  const { capabilities } = suggestionOptions('', 0);
+  await mockAPI(page, { config: { showSuggestions: true, search: capabilities } });
+  const lookups: string[] = [];
+  await page.route('**/api/facets?**', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.has('size_domains')) lookups.push(params.get('q') ?? '');
+    await route.fulfill({
+      json: { terms: { domains: { terms: [{ term: 'example.com', count: 2 }] } } },
+    });
+  });
+  await page.goto('/?q=notes');
+  const input = page.getByRole('searchbox');
+  await input.fill('notes domain:(old.test|ex)');
+  await input.press('ArrowLeft');
+  await expect(page.getByRole('option').filter({ hasText: 'example.com' })).toBeVisible();
+  expect(lookups.at(-1)).toBe('notes');
+  await input.press('Tab');
+  await expect(input).toHaveValue('notes domain:(old.test|example.com)');
+  await expect(input).toHaveJSProperty(
+    'selectionStart',
+    'notes domain:(old.test|example.com'.length,
+  );
+});
 
 test('facet filters constrain every OR branch', () => {
   for (const query of ['privacy OR security', 'privacy|security']) {
