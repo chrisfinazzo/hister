@@ -223,8 +223,39 @@ func simplifyExpression(e *expression, field string) *expression {
 	return e
 }
 
-// embeddingText preserves the existing semantic search input behavior while
-// removing standalone wildcards, including those inside Boolean groups.
+// Only positive free text can be satisfied by similarity. A mixed OR group
+// must stay intact: removing a term could detach a filter from its branch.
+func (e *expression) splitSemantic(terms []string) ([]string, *expression) {
+	switch e.kind {
+	case expressionTerm:
+		if e.requiresLiteralText() || strings.Contains(e.value, "*") || strings.TrimSpace(e.value) == "" {
+			return terms, e
+		}
+		return append(terms, e.value), nil
+	case expressionAnd, expressionOr:
+		before := terms
+		var filters []*expression
+		for _, child := range e.children {
+			var filter *expression
+			terms, filter = child.splitSemantic(terms)
+			if filter == nil {
+				continue
+			}
+			if e.kind == expressionOr {
+				return before, e
+			}
+			filters = append(filters, filter)
+		}
+		if len(filters) == 0 {
+			return terms, nil
+		}
+		return terms, compoundExpression(expressionAnd, filters)
+	default:
+		return terms, e
+	}
+}
+
+// embeddingText formats a simplified query for RemoveStandaloneWildcards.
 func (e *expression) embeddingText() string {
 	switch e.kind {
 	case expressionTerm, expressionPhrase:

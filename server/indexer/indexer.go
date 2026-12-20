@@ -1984,11 +1984,11 @@ func (i *Indexer) search(semanticConfig config.SemanticSearch, q *Query) (*Resul
 	if expression.HasSort {
 		q.Sort = expression.Sort
 	}
-	searchQuery, err := q.create(expression.QueryText())
+	plan, err := q.create(expression.QueryText())
 	if err != nil {
 		return nil, err
 	}
-	req := bleve.NewSearchRequest(searchQuery)
+	req := bleve.NewSearchRequest(plan.Keyword)
 	req.Fields = allFields
 
 	if q.FacetsOnly {
@@ -2066,11 +2066,9 @@ func (i *Indexer) search(semanticConfig config.SemanticSearch, q *Query) (*Resul
 	}
 
 	// Run semantic search if enabled and the embedding infrastructure is available.
-	semanticText := querybuilder.RemoveStandaloneWildcards(expression.Text)
-	if q.SemanticEnabled && i.embedder != nil && i.vectorStore != nil &&
-		strings.TrimSpace(semanticText) != "" {
+	if plan.SemanticText != "" && i.embedder != nil && i.vectorStore != nil {
 		r.SemanticEnabled = true
-		vec, err := i.embedder.EmbedQuery(context.Background(), semanticText)
+		vec, err := i.embedder.EmbedQuery(context.Background(), plan.SemanticText)
 		if err != nil {
 			log.Warn().Err(err).Msg("semantic query embedding failed")
 		} else {
@@ -2082,56 +2080,10 @@ func (i *Indexer) search(semanticConfig config.SemanticSearch, q *Query) (*Resul
 			vsResults, err := i.vectorStore.Search(vec, resultLimit, threshold, q.UserID)
 			if err != nil {
 				log.Warn().Err(err).Msg("vector store search failed")
-			} else {
-				// Build a set of URLs already in keyword results to avoid duplicating docs.
-				keywordURLs := make(map[string]struct{}, len(matches))
-				for _, d := range matches {
-					keywordURLs[d.URL] = struct{}{}
-				}
-				// Aggregate chunk-level results by doc_id, keeping the best
-				// similarity and the text of the best-matching chunk.
-				type docHit struct {
-					similarity float64
-					chunkText  string
-				}
-				bestByDoc := make(map[string]*docHit)
-				// Preserve insertion order for stable output.
-				var docOrder []string
-				for _, vr := range vsResults {
-					if existing, ok := bestByDoc[vr.DocID]; ok {
-						if vr.Similarity > existing.similarity {
-							existing.similarity = vr.Similarity
-							existing.chunkText = vr.ChunkText
-						}
-					} else {
-						bestByDoc[vr.DocID] = &docHit{
-							similarity: vr.Similarity,
-							chunkText:  vr.ChunkText,
-						}
-						docOrder = append(docOrder, vr.DocID)
-					}
-				}
-				for _, docID := range docOrder {
-					dh := bestByDoc[docID]
-					hit := SemanticHit{
-						DocID:        docID,
-						Similarity:   dh.similarity,
-						MatchedChunk: truncateText(dh.chunkText, i.snippetLength),
-					}
-					// Load text for the preview, and HTML only when requested.
-					d := i.getByDocID(docID, include|resultIncludeText)
-					if d != nil {
-						if (q.DateFrom != 0 && d.Updated < q.DateFrom) || (q.DateTo != 0 && d.Updated > q.DateTo) {
-							continue
-						}
-						if _, inKeyword := keywordURLs[d.URL]; !inKeyword {
-							if !q.IncludeText {
-								d.Text = truncateText(d.Text, i.snippetLength)
-							}
-							hit.Document = d
-						}
-					}
-					r.SemanticHits = append(r.SemanticHits, hit)
+			} else if len(vsResults) > 0 {
+				r.SemanticHits, err = i.semanticHits(r, plan.SemanticFilter, vsResults, include)
+				if err != nil {
+					log.Warn().Err(err).Msg("semantic candidate filtering failed")
 				}
 			}
 		}
@@ -2148,6 +2100,63 @@ func (i *Indexer) search(semanticConfig config.SemanticSearch, q *Query) (*Resul
 	r.Total = max(r.Total, uint64(len(r.Documents))+semanticOnlyCnt)
 
 	return r, nil
+}
+
+func (i *Indexer) semanticHits(r *Results, filter query.Query, candidates []vectorstore.Result, include resultInclude) ([]SemanticHit, error) {
+	// Keep the best chunk per document in the original retrieval order.
+	best := make(map[string]vectorstore.Result)
+	var ids []string
+	for _, candidate := range candidates {
+		previous, found := best[candidate.DocID]
+		if !found {
+			ids = append(ids, candidate.DocID)
+		}
+		if !found || candidate.Similarity > previous.Similarity {
+			best[candidate.DocID] = candidate
+		}
+	}
+
+	// Only return chunks for current documents that pass the same ownership,
+	// date and query filters as keyword results.
+	var allowed query.Query = bleve.NewDocIDQuery(ids)
+	if filter != nil {
+		allowed = bleve.NewConjunctionQuery(allowed, filter)
+	}
+	req := bleve.NewSearchRequestOptions(r.Query.applyFilters(allowed), len(ids), 0, false)
+	req.Fields = allFields
+	res, err := i.searchIndexes(req)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*search.DocumentMatch, len(res.Hits))
+	for _, match := range res.Hits {
+		byID[match.ID] = match
+	}
+	keywordURLs := make(map[string]bool, len(r.Documents))
+	for _, d := range r.Documents {
+		keywordURLs[d.URL] = true
+	}
+	var hits []SemanticHit
+	for _, id := range ids {
+		match := byID[id]
+		if match == nil {
+			continue
+		}
+		chunk := best[id]
+		hit := SemanticHit{
+			DocID:        id,
+			Similarity:   chunk.Similarity,
+			MatchedChunk: truncateText(chunk.ChunkText, i.snippetLength),
+		}
+		if url, _ := match.Fields["url"].(string); !keywordURLs[url] {
+			hit.Document = i.resFromHit(match, include|resultIncludeText)
+			if !r.Query.IncludeText {
+				hit.Document.Text = truncateText(hit.Document.Text, i.snippetLength)
+			}
+		}
+		hits = append(hits, hit)
+	}
+	return hits, nil
 }
 
 // GetByURLAndUser returns the document at u owned by uid. The url field is
@@ -2348,21 +2357,31 @@ func (idx *Indexer) resFromHit(h *search.DocumentMatch, include resultInclude) *
 	return d
 }
 
-func (q *Query) create(text string) (query.Query, error) {
-	var sq query.Query
+func (q *Query) create(text string) (querybuilder.SearchPlan, error) {
+	var plan querybuilder.SearchPlan
 	if q.MatchAll {
-		sq = query.NewMatchAllQuery()
+		plan.Keyword = query.NewMatchAllQuery()
 	} else {
 		var err error
-		sq, err = querybuilder.BuildValidated(text)
+		plan, err = querybuilder.BuildSearch(text, q.SemanticEnabled && !q.FacetsOnly)
 		if err != nil {
-			return nil, err
+			return plan, err
 		}
 	}
 
 	if q.DateFrom != 0 && q.DateTo == 0 {
 		q.DateTo = time.Now().Unix()
 	}
+	plan.Keyword = q.applyFilters(plan.Keyword)
+	if !q.MatchAll && len(q.PriorityPatterns) > 0 {
+		var err error
+		plan.Keyword, err = boostPriorityURLs(plan.Keyword, q.PriorityPatterns)
+		return plan, err
+	}
+	return plan, nil
+}
+
+func (q *Query) applyFilters(sq query.Query) query.Query {
 	if dateQuery, ok := q.legacyDateFilterQuery(); ok {
 		sq = bleve.NewConjunctionQuery(sq, dateQuery)
 	}
@@ -2371,11 +2390,7 @@ func (q *Query) create(text string) (query.Query, error) {
 		sq = bleve.NewConjunctionQuery(sq, userDocumentsQuery(q.UserID))
 	}
 
-	if !q.MatchAll && len(q.PriorityPatterns) > 0 {
-		return boostPriorityURLs(sq, q.PriorityPatterns)
-	}
-
-	return sq, nil
+	return sq
 }
 
 // boostPriorityURLs scores only candidates from the original query, preserving

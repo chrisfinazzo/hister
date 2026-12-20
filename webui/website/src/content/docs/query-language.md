@@ -22,6 +22,19 @@ means `site:example.com OR site:example.org`, then `work guide` requires `guide`
 on either site. Use `-work` to exclude both sites. The phrase `"my work notes"`
 and the field value `title:work` keep the word `work`.
 
+## Semantic Search and Filters
+
+With [semantic search](configuration#semantic-search) on, `privacy site:example.com -label:archived`
+can find pages about data protection. Every result must still be on the selected site and must
+exclude the `archived` label.
+
+Only unquoted search words go to the embedding model. Field filters, exclusions, quoted phrases,
+and wildcard patterns still have to match. An `OR` group that mixes words and filters stays together.
+For example, in `privacy (guide OR label:research)`, only `privacy` can match by meaning.
+
+Queries with no words left for semantic search and queries containing `id:` use keyword search alone.
+Filters can reduce the number of related results because they apply to the closest matches.
+
 ## Pinned Searches
 
 Choose **Actions** → **Pin search** to keep a query with its filters and sort order.

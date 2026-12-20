@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1182,6 +1183,147 @@ func TestSearchReturnsKeywordResultsAfterQueryEmbeddingTimeout(t *testing.T) {
 	}
 }
 
+func TestSemanticSearchEmbeddingRequests(t *testing.T) {
+	var input atomic.Pointer[string]
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Input string }
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode embedding request: %v", err)
+			http.Error(w, "bad input", http.StatusBadRequest)
+			return
+		}
+		input.Store(&request.Input)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"embedding":[0.25,0.75]}]}`))
+	}))
+	defer server.Close()
+	idx := newTestIndexer(t, snippetConfig(t, 80))
+	defer idx.Close()
+	idx.embedder = vectorstore.NewEmbedder(&config.SemanticSearch{
+		EmbeddingEndpoint: server.URL, EmbeddingModel: "test", Dimensions: 2,
+	})
+	idx.vectorStore = &snippetVectorStore{}
+	for _, q := range []*Query{
+		{Text: "label:private -draft"},
+		{Text: "solar id:123"},
+		{Text: "solar", MatchAll: true},
+		{Text: "solar", Facets: true, FacetsOnly: true},
+	} {
+		q.SemanticEnabled = true
+		res, err := idx.Search(q)
+		if err != nil || res.SemanticEnabled || input.Load() != nil {
+			t.Fatalf("expected no embedding request for %+v, got %+v, %v", q, res, err)
+		}
+	}
+	res, err := idx.Search(&Query{Text: "solar label:private -draft energy sort:date", SemanticEnabled: true})
+	if err != nil || !res.SemanticEnabled || input.Load() == nil || *input.Load() != "solar energy" {
+		t.Fatalf("expected only solar energy to be embedded, got %+v, %v", res, err)
+	}
+}
+
+func TestSemanticSearchRespectsQueryAndOwnership(t *testing.T) {
+	var requests atomic.Int64
+	server := embeddingTestServer(t, &requests)
+	defer server.Close()
+	idx := newTestIndexer(t, snippetConfig(t, 80))
+	defer idx.Close()
+	store := &snippetVectorStore{}
+	docs := []*document.Document{
+		{URL: "https://a.test/personal", Domain: "a.test", Title: "Privacy", UserID: 1},
+		{URL: "https://b.test/global", Domain: "b.test", Title: "Data protection"},
+		{URL: "https://c.test/other", Domain: "c.test", Title: "Privacy"},
+		{URL: "https://a.test/old", Domain: "a.test", Label: "archived"},
+		{URL: "https://a.test/private", Domain: "a.test", UserID: 2},
+	}
+	for _, doc := range docs {
+		addUpdateTestDocument(t, idx, doc)
+		store.results = append(store.results, vectorstore.Result{DocID: doc.ID(), ChunkText: doc.URL, Similarity: 0.8})
+	}
+	store.results = append(store.results,
+		vectorstore.Result{DocID: "missing", ChunkText: "deleted document", Similarity: 1},
+		vectorstore.Result{DocID: docs[1].ID(), ChunkText: "best passage", Similarity: 0.95},
+	)
+	idx.embedder = vectorstore.NewEmbedder(&config.SemanticSearch{
+		EmbeddingEndpoint: server.URL, EmbeddingModel: "test", Dimensions: 2,
+	})
+	idx.vectorStore = store
+	for _, uid := range []uint{1, 0} {
+		t.Run(fmt.Sprintf("user=%d", uid), func(t *testing.T) {
+			q := &Query{Text: "privacy domain:(a.test OR b.test) -label:archived", SemanticEnabled: true}
+			q.ScopeToUser(uid)
+			res, err := idx.Search(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hits := res.SemanticHits
+			if uid == 1 {
+				if len(hits) == 0 || hits[0].DocID != docs[0].ID() || hits[0].Document != nil {
+					t.Fatalf("expected the keyword hit without a duplicate document, got %+v", hits)
+				}
+				hits = hits[1:]
+			}
+			if len(hits) != 1 || hits[0].DocID != docs[1].ID() || hits[0].Document == nil ||
+				hits[0].Document.URL != docs[1].URL || hits[0].MatchedChunk != "best passage" || hits[0].Similarity != 0.95 {
+				t.Errorf("expected only the allowed global document and its best passage, got %+v", hits)
+			}
+			if res.Total != uint64(len(res.Documents)+1) {
+				t.Errorf("total = %d, want one extra semantic document", res.Total)
+			}
+		})
+	}
+}
+
+func TestSemanticSearchKeepsTextConstraints(t *testing.T) {
+	var requests atomic.Int64
+	server := embeddingTestServer(t, &requests)
+	defer server.Close()
+	idx := newTestIndexer(t, testutil.Config(t))
+	defer idx.Close()
+	store := &snippetVectorStore{}
+	docs := []*document.Document{
+		{URL: "https://a.test/guide", Domain: "a.test", Title: "The solar guide", Language: "en", Added: 100},
+		{URL: "https://b.test/notes", Domain: "b.test", Title: "Solar notes", Language: "en", Added: 2000000000},
+		{URL: "https://c.test/info", Domain: "c.test", Title: "Wind power", Language: "en", Added: 2000000000},
+	}
+	for _, doc := range docs {
+		addUpdateTestDocument(t, idx, doc)
+		store.results = append(store.results, vectorstore.Result{DocID: doc.ID(), Similarity: 0.9})
+	}
+	idx.embedder = vectorstore.NewEmbedder(&config.SemanticSearch{
+		EmbeddingEndpoint: server.URL, EmbeddingModel: "test", Dimensions: 2,
+	})
+	idx.vectorStore = store
+	for _, tc := range []struct {
+		input string
+		want  []int
+	}{
+		{"energy title:the", []int{0}},
+		{"energy -the", []int{1, 2}},
+		{`energy "the solar"`, []int{0}},
+		{"energy sol* -notes", []int{0}},
+		{"energy (wind OR domain:b.test)", []int{1, 2}},
+		{"energy added:>=2025-01-01 -title:wind", []int{1}},
+		{`energy language:en type:web url_re:"/guide$"`, []int{0}},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			res, err := idx.Search(&Query{Text: tc.input, SemanticEnabled: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want []string
+			for _, hit := range res.SemanticHits {
+				got = append(got, hit.DocID)
+			}
+			for _, n := range tc.want {
+				want = append(want, docs[n].ID())
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("semantic hits = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestSemanticDateFilters(t *testing.T) {
 	var requests atomic.Int64
 	server := embeddingTestServer(t, &requests)
@@ -1441,10 +1583,11 @@ func BenchmarkPrioritySearch(b *testing.B) {
 							b.Run(fmt.Sprintf("rules=%d/%s", ruleCount, implementation), func(b *testing.B) {
 								b.ReportAllocs()
 								for b.Loop() {
-									base, err := (&Query{Text: tc.text}).create(tc.text)
+									plan, err := (&Query{Text: tc.text}).create(tc.text)
 									if err != nil {
 										b.Fatal(err)
 									}
+									base := plan.Keyword
 									switch implementation {
 									case "old":
 										boosted := query.NewBooleanQuery([]query.Query{base}, nil, nil)

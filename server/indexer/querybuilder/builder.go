@@ -27,18 +27,41 @@ const MaxURLRegexpLength = 4096
 // BuildValidated rejects malformed syntax and URL regular expressions before
 // compiling the query. It never falls back to a different query language.
 func BuildValidated(s string) (query.Query, error) {
+	plan, err := BuildSearch(s, false)
+	return plan.Keyword, err
+}
+
+// SearchPlan keeps keyword matching and semantic candidate selection tied to
+// the same validated expression and reference time for relative date filters.
+type SearchPlan struct {
+	Keyword        query.Query
+	SemanticText   string
+	SemanticFilter query.Query
+}
+
+func BuildSearch(s string, semantic bool) (SearchPlan, error) {
 	tokens, err := Tokenize(s)
 	if err != nil {
-		return nil, err
+		return SearchPlan{}, err
 	}
 	if err := validateURLRegexps(tokens); err != nil {
-		return nil, err
+		return SearchPlan{}, err
 	}
 	root, err := parseExpression(tokens)
 	if err != nil {
-		return nil, err
+		return SearchPlan{}, err
 	}
-	return buildExpression(root), nil
+	root = simplifyExpression(root, "")
+	now := time.Now()
+	plan := SearchPlan{Keyword: buildExpression(root, now, false)}
+	if semantic && !hasDocumentID(tokens) {
+		terms, filter := root.splitSemantic(nil)
+		plan.SemanticText = strings.Join(terms, " ")
+		if plan.SemanticText != "" && filter != nil {
+			plan.SemanticFilter = buildExpression(filter, now, true)
+		}
+	}
+	return plan, nil
 }
 
 func validateURLRegexps(tokens []Token) error {
@@ -74,17 +97,25 @@ func Build(s string) query.Query {
 	return q
 }
 
-// RemoveStandaloneWildcards returns text suitable for semantic embedding.
+// Exact document lookups always bypass semantic search.
+func hasDocumentID(tokens []Token) bool {
+	for _, token := range tokens {
+		if token.Type == TokenField && token.Value == "id" {
+			return true
+		}
+	}
+	return false
+}
+
+// RemoveStandaloneWildcards preserves the legacy text representation of a
+// query. Use BuildSearch for embedding input and mandatory filters.
 func RemoveStandaloneWildcards(s string) string {
 	tokens, err := Tokenize(s)
 	if err != nil {
 		return s
 	}
-	// Semantic hits are merged separately and cannot enforce a document ID filter.
-	for _, token := range tokens {
-		if token.Type == TokenField && token.Value == "id" {
-			return ""
-		}
+	if hasDocumentID(tokens) {
+		return ""
 	}
 	root, err := parseExpression(tokens)
 	if err != nil {

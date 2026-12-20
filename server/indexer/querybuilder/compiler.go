@@ -11,12 +11,10 @@ import (
 	"github.com/blevesearch/bleve/v2/search/query"
 )
 
-func buildExpression(root *expression) query.Query {
-	root = simplifyExpression(root, "")
-	now := time.Now()
+func buildExpression(root *expression, now time.Time, anchored bool) query.Query {
 	compiled := rankedExpression(root, now, nil)
-	if containsPhraseOrGroup(root) {
-		return &languageQuery{Query: compiled, root: root, now: now}
+	if anchored || containsPhraseOrGroup(root) {
+		return &languageQuery{Query: compiled, root: root, now: now, anchored: anchored}
 	}
 	return compiled
 }

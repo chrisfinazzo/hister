@@ -151,7 +151,7 @@ type SearchExpression struct {
 }
 
 // QueryText excludes search directives while keeping source positions intact
-// for diagnostics. Text remains the compact form used for semantic input.
+// for diagnostics. Text remains the compact form for display.
 func (e SearchExpression) QueryText() string {
 	if e.HasSort {
 		return e.source

@@ -24,6 +24,9 @@ type languageQuery struct {
 	query.Query
 	root *expression
 	now  time.Time
+	// Semantic candidate IDs provide an anchor even when the remaining
+	// filter consists of a single stopword such as title:the.
+	anchored bool
 }
 
 func (q *languageQuery) MarshalJSON() ([]byte, error) { return json.Marshal(q.Query) }
@@ -36,7 +39,7 @@ func (q *languageQuery) Searcher(ctx context.Context, reader index.IndexReader, 
 			if stops, ok := filter.(*stop.StopTokensFilter); ok {
 				beforeStop := *analyzer
 				beforeStop.TokenFilters = analyzer.TokenFilters[:i]
-				plan := stopwordPlan{beforeStop: beforeStop, stops: stops}
+				plan := stopwordPlan{beforeStop: beforeStop, stops: stops, anchored: q.anchored}
 				if err := plan.collect(q.root, ""); err != nil {
 					return nil, err
 				}

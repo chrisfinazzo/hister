@@ -305,6 +305,11 @@
         <strong>Use default</strong> beside it to follow the instance setting again.
       </p>
       <p class="section-intro">
+        With semantic search on, <code>privacy site:example.com -label:archived</code> can find related
+        terms such as data protection. Results still have to match the site and exclude archived documents.
+        Searches with only filters, quoted phrases, or wildcard patterns use keyword search alone.
+      </p>
+      <p class="section-intro">
         Visitors and people using a shared token save choices in this browser. A personal account
         saves edits across browsers. Open
         <a class="text-link" href={`${resolve('/preferences')}#transfer-preferences`}>

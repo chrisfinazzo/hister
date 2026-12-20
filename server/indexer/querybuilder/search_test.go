@@ -9,6 +9,35 @@ import (
 	"github.com/blevesearch/bleve/v2/search/query"
 )
 
+func TestSearchPlanSemanticText(t *testing.T) {
+	for _, tt := range []struct {
+		input, want string
+	}{
+		{"solar (wind OR tide) power sort:date", "solar wind tide power"},
+		{"energy * (domain:a.test OR site:b.test) NOT (coal OR gas)", "energy"},
+		{`energy title:guide text:"solar cells" -label:archived metadata.author:alice`, "energy"},
+		{`energy "solar cells" sun* \* project\? url_re:/docs/`, "energy"},
+		{"energy (wind OR domain:a.test) cost", "energy cost"},
+		{"(wind domain:a.test) OR (solar domain:b.test)", ""},
+		{"domain:a.test -coal", ""},
+		{"energy id:123", ""},
+		{`"solar cells"`, ""},
+		{`\*`, ""},
+		{"wind*", ""},
+		{"sort:date", ""},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			plan, err := BuildSearch(ParseSearch(tt.input).QueryText(), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.SemanticText != tt.want {
+				t.Errorf("embedding input = %q, want %q", plan.SemanticText, tt.want)
+			}
+		})
+	}
+}
+
 func TestExpandAliases(t *testing.T) {
 	aliases := map[string]string{
 		"work":      "domain:a.test OR domain:b.test",
