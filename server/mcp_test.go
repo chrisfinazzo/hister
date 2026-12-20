@@ -790,6 +790,13 @@ func TestMCPPreviewContentControls(t *testing.T) {
 	if text := mcpTestToolError(t, session, "get_preview", privateArgs); !strings.Contains(text, "document not found") {
 		t.Errorf("private document lookup: %q, want not found", text)
 	}
+	unsafeArgs, err := json.Marshal(map[string]any{"url": "https://example.com/missing\u202e\x00"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := mcpTestToolError(t, session, "get_preview", unsafeArgs); text != "document not found: https://example.com/missing" {
+		t.Errorf("unsanitized document URL in error: %q", text)
+	}
 }
 
 func TestMCPPreviewRendersStoredFileText(t *testing.T) {

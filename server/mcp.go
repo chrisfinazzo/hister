@@ -584,7 +584,7 @@ func mcpToolGetPreview(c *webContext, args mcpGetPreviewArgs) (mcpStructuredResu
 
 	doc := c.Indexer.GetByURLAndUser(args.URL, c.UserID)
 	if doc == nil {
-		return mcpStructuredResult{}, fmt.Errorf("document not found: %s", args.URL)
+		return mcpStructuredResult{}, fmt.Errorf("document not found: %s", mcpNormalizeUntrusted(args.URL))
 	}
 
 	var renderedHTML string
