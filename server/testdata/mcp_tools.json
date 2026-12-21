@@ -249,7 +249,6 @@
   {
     "annotations": {
       "idempotentHint": true,
-      "openWorldHint": false,
       "readOnlyHint": true,
       "title": "Preview document"
     },
@@ -384,7 +383,6 @@
   {
     "annotations": {
       "idempotentHint": true,
-      "openWorldHint": false,
       "readOnlyHint": true,
       "title": "Search Nogon"
     },

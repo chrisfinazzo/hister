@@ -374,8 +374,6 @@ func TestMCPInvalidArgumentsReturnToolError(t *testing.T) {
 		{"search unknown field", "search", `{"query":"x","fields":["unknown"]}`},
 		{"search invalid page key", "search", `{"query":"x","page_key":"invalid"}`},
 		{"preview missing url", "get_preview", `{}`},
-		{"preview unknown field", "get_preview", `{"url":"https://example.com/missing","fields":["unknown"]}`},
-		{"preview negative max chars", "get_preview", `{"url":"https://example.com/missing","max_chars":-1}`},
 		{"history invalid mode", "get_history", `{"mode":"invalid"}`},
 		{"history invalid date", "get_history", `{"date_from":"yesterday"}`},
 		{"history reversed range", "get_history", `{"mode":"opened","date_from":"2026-02-01","date_to":"2026-01-31"}`},
@@ -384,18 +382,36 @@ func TestMCPInvalidArgumentsReturnToolError(t *testing.T) {
 		{"search invalid semantic type", "search", `{"query":"x","semantic":"true"}`},
 		{"search invalid fields type", "search", `{"query":"x","fields":"text"}`},
 		{"preview invalid url type", "get_preview", `{"url":42}`},
-		{"preview invalid max chars type", "get_preview", `{"url":"https://example.com/missing","max_chars":"10"}`},
 		{"history invalid mode type", "get_history", `{"mode":1}`},
 		{"history invalid last id type", "get_history", `{"mode":"opened","last_id":"1"}`},
 		{"facets invalid query type", "get_facets", `{"query":42}`},
 		{"facets invalid limit type", "get_facets", `{"limit":"10"}`},
 		{"facets invalid date", "get_facets", `{"date_from":"yesterday"}`},
 		{"search unknown argument", "search", `{"query":"x","unknown":true}`},
-		{"preview unknown argument", "get_preview", `{"url":"https://example.com/missing","unknown":true}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mcpTestToolError(t, session, tc.tool, json.RawMessage(tc.args))
+		})
+	}
+}
+
+func TestMCPValidationErrorsNormalizeUntrustedText(t *testing.T) {
+	cfg, handler := newTokenTestServer(t, false)
+	session := newMCPTestSession(t, cfg, handler, "secret")
+	for _, tc := range []struct {
+		tool  string
+		args  string
+		field string
+	}{
+		{"get_preview", `{"url":["https://example.com/\u202e\u0000"]}`, "url"},
+		{"get_history", `{"mode":"bad\u202e\u0000mode"}`, "mode"},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			text := mcpTestToolError(t, session, tc.tool, json.RawMessage(tc.args))
+			if strings.ContainsAny(text, "\u202e\x00") || !strings.Contains(text, tc.field) {
+				t.Errorf("want a clean diagnostic for %s, got %q", tc.field, text)
+			}
 		})
 	}
 }

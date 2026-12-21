@@ -1261,10 +1261,17 @@ If a client requests another version during initialization, Nogon offers
 | `notifications/initialized` | Acknowledged with 202 when sent as a notification           |
 | `notifications/cancelled`   | Acknowledged with 202 when sent as a notification           |
 
-Every tool advertises an `outputSchema`. Tool call results include the required
-`content` field and a `structuredContent` object conforming to that schema.
-Clients should use `structuredContent` and enforce the `untrusted_content`
-trust markers when placing results into model context.
+Each tool accepts only arguments declared in its `inputSchema`. Check for a
+JSON RPC `error` first, for example when the tool name is unknown. Then check
+`result.isError` before reading `result.structuredContent`.
+
+Invalid arguments, missing documents and disabled history return
+`result.isError: true` with a diagnostic in `result.content[0].text` and no
+`structuredContent`. Treat echoed input as untrusted data.
+
+Successful calls include `content` and a `structuredContent` object matching
+the tool's `outputSchema`. Enforce the `untrusted_content` trust markers when
+placing results into model context.
 
 ## File Extraction
 

@@ -138,6 +138,9 @@ func mcpTestToolError(t *testing.T, session *mcp.ClientSession, name string, arg
 	if !result.IsError {
 		t.Fatalf("%s arguments %s: result = %+v, want tool error result", name, args, result)
 	}
+	if result.StructuredContent != nil {
+		t.Fatalf("%s arguments %s: unexpected structured content on error: %+v", name, args, result.StructuredContent)
+	}
 	if len(result.Content) != 1 {
 		t.Fatalf("%s arguments %s: content = %+v, want one text block", name, args, result.Content)
 	}
@@ -771,8 +774,11 @@ func TestMCPPreviewContentControls(t *testing.T) {
 		})
 	}
 
+	// Use a known document so a failed lookup cannot mask missing validation.
 	for _, args := range []map[string]any{
+		{"url": url, "unknown": true},
 		{"url": url, "fields": []string{"unknown"}},
+		{"url": url, "max_chars": "10"},
 		{"url": url, "max_chars": -1},
 		{"url": url, "text_offset": -1},
 		{"url": url, "html_offset": -1},
