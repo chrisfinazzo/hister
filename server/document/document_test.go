@@ -234,3 +234,22 @@ func TestProcessRemoteFileValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestHTMLLanguageHints(t *testing.T) {
+	for _, tc := range []struct{ html, tag string }{
+		{`<!doctype html><!-- header --><html lang="en-us">`, "en-US"},
+		{`<html xml:lang="nb-NO">`, "nb-NO"},
+		{`<html lang="en" xml:lang="de">`, "en"},
+		{`<html lang="" xml:lang="de">`, ""},
+		{`<body><div lang="en">`, ""},
+		{`<script>"<html lang='en'>"</script>`, ""},
+		{`<html lang="unknown">`, ""},
+		{`<html lang="en-x-private">`, ""},
+		{`<!--` + strings.Repeat("x", 64<<10) + `--><html lang="en">`, ""},
+	} {
+		got, ok := htmlLanguageHint(tc.html)
+		if ok != (tc.tag != "") || ok && got.Tag != tc.tag {
+			t.Errorf("hint=%+v, %v; want %s", got, ok, tc.tag)
+		}
+	}
+}

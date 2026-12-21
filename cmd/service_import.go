@@ -18,6 +18,7 @@ import (
 	"github.com/asciimoo/nogon/logging"
 	"github.com/asciimoo/nogon/server/crawler"
 	"github.com/asciimoo/nogon/server/document"
+	"github.com/asciimoo/nogon/server/document/detector"
 	"github.com/asciimoo/nogon/server/extractor"
 
 	"github.com/rs/zerolog/log"
@@ -373,7 +374,7 @@ func newServiceImportRuntime(cmd *cobra.Command) (*serviceImportRuntime, error) 
 	}
 	languageDetector := document.LanguageDetector(document.NewNullLanguageDetector())
 	if cfg.Indexer.DetectLanguages {
-		languageDetector = document.NewLanguageDetectorFor(
+		languageDetector = detector.NewFor(
 			cfg.Indexer.Languages,
 			cfg.Indexer.LowAccuracyLanguageDetection(),
 		)

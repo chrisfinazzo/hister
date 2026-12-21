@@ -36,7 +36,7 @@ type definition struct {
 }
 
 // Only complete Bleve analyzers belong here; a stopword filter alone is not an
-// analyzer. Detector support must match the model packs in server/document,
+// analyzer. Detector support must match the model packs in server/document/detector,
 // which is checked by the bundled-model contract test.
 var definitions = map[string]definition{
 	"ar":  {name: "Arabic", detector: true, analyzer: "ar"},

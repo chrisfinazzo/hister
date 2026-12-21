@@ -2,10 +2,27 @@ package sdk_test
 
 import (
 	"errors"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/asciimoo/nogon/server/extractor/sdk"
 )
+
+func TestExtractorDependencies(t *testing.T) {
+	// Each extractor has its own test binary. Linking the language packs into
+	// all of them costs hundreds of megabytes during parallel builds.
+	cmd := exec.Command("go", "list", "-deps", "-test", "github.com/asciimoo/nogon/server/extractor/...")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("list extractor dependencies: %v\n%s", err, out)
+	}
+	for pkg := range strings.FieldsSeq(string(out)) {
+		if strings.HasPrefix(pkg, "github.com/asciimoo/lingua-go/language-models/") {
+			t.Fatalf("extractors should not link language models, found %s", pkg)
+		}
+	}
+}
 
 type testExtractor struct {
 	config *sdk.Config

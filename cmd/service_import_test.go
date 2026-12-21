@@ -17,6 +17,7 @@ import (
 	"github.com/asciimoo/nogon/config"
 	"github.com/asciimoo/nogon/server/crawler"
 	"github.com/asciimoo/nogon/server/document"
+	"github.com/asciimoo/nogon/server/document/detector"
 
 	"github.com/spf13/cobra"
 )
@@ -447,7 +448,7 @@ func TestServiceImportPreservesMetadataDuringLanguageDetection(t *testing.T) {
 	for _, prefix := range []string{"", "An introduction to this useful document."} {
 		d := &document.Document{URL: "https://example.com/evidence", Metadata: map[string]any{"author": "Alice"}}
 		fetched := &document.Document{URL: d.URL, Text: "This document explains how a search engine stores web pages and helps people find useful information in their personal library of saved articles."}
-		if err := applyServiceContent(context.Background(), d, fetched, prefix, "", document.NewLanguageDetectorFor([]string{"en", "de"}, true)); err != nil {
+		if err := applyServiceContent(context.Background(), d, fetched, prefix, "", detector.NewFor([]string{"en", "de"}, true)); err != nil {
 			t.Fatal(err)
 		}
 		if d.Language != "en" || len(d.Metadata) != 1 || d.Metadata["author"] != "Alice" {
@@ -510,7 +511,7 @@ func TestServiceImportUsesSourceTitleForLanguage(t *testing.T) {
 	d := &document.Document{URL: "https://example.com/title-language"}
 	fetched := &document.Document{URL: d.URL, Text: "123", Title: "This document explains how to find useful information in your saved articles."}
 	const title = "Eine Suchmaschine organisiert gespeicherte Artikel, damit Leser wichtige Informationen später wiederfinden können."
-	if err := applyServiceContent(context.Background(), d, fetched, "", title, document.NewLanguageDetectorFor([]string{"en", "de"}, true)); err != nil {
+	if err := applyServiceContent(context.Background(), d, fetched, "", title, detector.NewFor([]string{"en", "de"}, true)); err != nil {
 		t.Fatal(err)
 	}
 	if d.Language != "de" || d.Title != title || len(d.Metadata) != 0 {

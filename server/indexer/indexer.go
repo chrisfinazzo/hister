@@ -22,6 +22,7 @@ import (
 	"github.com/asciimoo/nogon/files/extract"
 	"github.com/asciimoo/nogon/logging"
 	"github.com/asciimoo/nogon/server/document"
+	"github.com/asciimoo/nogon/server/document/detector"
 	"github.com/asciimoo/nogon/server/extractor"
 	"github.com/asciimoo/nogon/server/indexer/querybuilder"
 	"github.com/asciimoo/nogon/server/indexer/searchschema"
@@ -534,7 +535,7 @@ func openIndexState(basePath string, opts indexOptions, embeddingFingerprint str
 	if !detectLanguages {
 		i.langDetector = document.NewNullLanguageDetector()
 	} else {
-		i.langDetector = document.NewLanguageDetectorFor(opts.Languages, opts.LowAccuracy)
+		i.langDetector = detector.NewFor(opts.Languages, opts.LowAccuracy)
 	}
 	entries, err := os.ReadDir(basePath)
 	if err != nil {

@@ -1,9 +1,11 @@
-package document
+package detector
 
 import (
 	"encoding/json"
 	"os"
 	"testing"
+
+	"github.com/asciimoo/nogon/server/document"
 )
 
 // These authored examples are regression fixtures, not a calibrated accuracy
@@ -22,14 +24,14 @@ func TestLanguageDetectionCorpus(t *testing.T) {
 		low  bool
 	}{{"low", true}, {"high", false}} {
 		t.Run(mode.name, func(t *testing.T) {
-			d := NewLanguageDetectorFor(nil, mode.low)
+			d := NewFor(nil, mode.low)
 			correct, abstained := 0, 0
 			for _, sample := range corpus {
 				got := d.DetectLanguage(sample.Text)
 				if got == sample.Language {
 					correct++
 				}
-				if got == UnknownLanguage {
+				if got == document.UnknownLanguage {
 					abstained++
 				}
 				if got != sample.Language {

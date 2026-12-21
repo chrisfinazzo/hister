@@ -1,4 +1,4 @@
-package document
+package detector
 
 import (
 	"slices"
@@ -7,6 +7,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/asciimoo/lingua-go"
+	"github.com/asciimoo/nogon/server/document"
 	"github.com/asciimoo/nogon/server/languages"
 )
 
@@ -93,20 +94,20 @@ func TestResolveLanguagesReturnsIndependentSelections(t *testing.T) {
 }
 
 func TestUnsupportedLanguages(t *testing.T) {
-	if got := UnsupportedLanguages([]string{"en", "de", "nl", "id"}); len(got) != 0 {
+	if got := document.UnsupportedLanguages([]string{"en", "de", "nl", "id"}); len(got) != 0 {
 		t.Fatalf("UnsupportedLanguages = %v, want none", got)
 	}
-	got := UnsupportedLanguages([]string{"en", "xx", "zz"})
+	got := document.UnsupportedLanguages([]string{"en", "xx", "zz"})
 	if !slices.Equal(got, []string{"xx", "zz"}) {
 		t.Fatalf("UnsupportedLanguages = %v, want [xx zz]", got)
 	}
 	// Czech has no bundled model, so it must be reported rather than silently ignored.
-	if got := UnsupportedLanguages([]string{"cs"}); !slices.Equal(got, []string{"cs"}) {
-		t.Fatalf("UnsupportedLanguages([cs]) = %v, want [cs]", got)
+	if got := document.UnsupportedLanguages([]string{"cs"}); !slices.Equal(got, []string{"cs"}) {
+		t.Fatalf("document.UnsupportedLanguages([cs]) = %v, want [cs]", got)
 	}
 	codes := []string{"EN-us", "no", "nb-NO", "in-ID", " ckb ", "uk-UA", "zz", " ckb ", "unknown", " "}
 	want := []string{" ckb ", "uk-UA", "zz", " ckb ", "unknown", " "}
-	if got := UnsupportedLanguages(codes); !slices.Equal(got, want) {
+	if got := document.UnsupportedLanguages(codes); !slices.Equal(got, want) {
 		t.Fatalf("unsupported inputs = %q, want original spellings and order %q", got, want)
 	}
 }
@@ -138,9 +139,9 @@ func TestDetectionRegistryMatchesBundledModels(t *testing.T) {
 // to degrade to the null detector instead of passing the list through.
 func TestNewLanguageDetectorForRequiresTwoLanguages(t *testing.T) {
 	for _, codes := range [][]string{{"en"}, {"en", "en"}, {"xx"}} {
-		d := NewLanguageDetectorFor(codes, true)
-		if _, ok := d.(*nullLangDetector); !ok {
-			t.Fatalf("NewLanguageDetectorFor(%v) = %T, want the null detector", codes, d)
+		d := NewFor(codes, true)
+		if got := d.(document.EvidenceLanguageDetector).DetectLanguageWithEvidence(evidenceEnglish); got.Reason != languages.ReasonDisabled || got.Language != document.UnknownLanguage {
+			t.Fatalf("NewFor(%v) = %+v, want disabled detection", codes, got)
 		}
 	}
 }
@@ -149,21 +150,21 @@ func TestDetectLanguageRespectsAllowlist(t *testing.T) {
 	const german = "Der schnelle braune Fuchs springt über den faulen Hund, während " +
 		"der Ausschuss prüft, ob die vorgeschlagene Änderung angenommen werden soll."
 
-	if got := NewLanguageDetectorFor([]string{"en", "de"}, true).DetectLanguage(german); got != "de" {
+	if got := NewFor([]string{"en", "de"}, true).DetectLanguage(german); got != "de" {
 		t.Fatalf("DetectLanguage(german) with de allowed = %q, want \"de\"", got)
 	}
 	// A restricted detector must not report a language outside the list.
 	// Uncertain text may be classified as unknown.
-	if got := NewLanguageDetectorFor([]string{"en", "id"}, true).DetectLanguage(german); got == "de" {
+	if got := NewFor([]string{"en", "id"}, true).DetectLanguage(german); got == "de" {
 		t.Fatal("DetectLanguage(german) returned \"de\" although de is not in the allowlist")
 	}
 }
 
 func TestRestrictedLanguageDetectionRejectsUncertainText(t *testing.T) {
 	for _, lowAccuracy := range []bool{false, true} {
-		d := NewLanguageDetectorFor([]string{"en", "de", "nl", "id"}, lowAccuracy)
+		d := NewFor([]string{"en", "de", "nl", "id"}, lowAccuracy)
 		for _, text := range []string{"", "12345 !?", "a", "test", "bonjour", "Hola mundo", "Это русский текст"} {
-			if got := d.DetectLanguage(text); got != UnknownLanguage {
+			if got := d.DetectLanguage(text); got != document.UnknownLanguage {
 				t.Errorf("lowAccuracy=%v: DetectLanguage(%q) = %q, want unknown", lowAccuracy, text, got)
 			}
 		}
@@ -174,8 +175,8 @@ func TestRestrictedLanguageDetectionRejectsUncertainText(t *testing.T) {
 }
 
 func TestDefaultLanguageDetectorUsesLowAccuracy(t *testing.T) {
-	d := NewLanguageDetector()
-	if got := d.DetectLanguage("a"); got != UnknownLanguage {
+	d := New()
+	if got := d.DetectLanguage("a"); got != document.UnknownLanguage {
 		t.Errorf("default detector classified a single Latin letter as %q, want unknown", got)
 	}
 	// Short phrases can be misclassified in low accuracy mode. Check ordinary
@@ -211,14 +212,14 @@ func TestLanguageConfidenceCutoff(t *testing.T) {
 		confidence float64
 		want       string
 	}{
-		{"below cutoff", []string{"en", "de"}, 0.799, UnknownLanguage},
+		{"below cutoff", []string{"en", "de"}, 0.799, document.UnknownLanguage},
 		{"at cutoff", []string{"en", "de"}, 0.8, "en"},
 		{"certain", []string{"en", "de"}, 1, "en"},
 		{"unrestricted preserves winner", nil, 0.6, "en"},
-		{"unrestricted rejects tie", nil, 0.5, UnknownLanguage},
+		{"unrestricted rejects tie", nil, 0.5, document.UnknownLanguage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := NewLanguageDetectorFor(tc.codes, false).(*langDetector)
+			d := NewFor(tc.codes, false).(*langDetector)
 			d.detector = fixedConfidenceDetector{values: []lingua.ConfidenceValue{
 				fixedLanguageConfidence{lingua.English, tc.confidence},
 				fixedLanguageConfidence{lingua.German, 1 - tc.confidence},
@@ -254,7 +255,7 @@ func TestLanguageDetectionSelectsHighestQualifyingConfidence(t *testing.T) {
 				fixedLanguageConfidence{lingua.English, 0.4},
 				fixedLanguageConfidence{lingua.Dutch, 0.2},
 			},
-			want: UnknownLanguage,
+			want: document.UnknownLanguage,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
