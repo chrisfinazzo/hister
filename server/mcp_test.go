@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -22,6 +21,7 @@ import (
 	"github.com/asciimoo/nogon/server/model"
 	"github.com/asciimoo/nogon/server/testutil"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -128,13 +128,24 @@ func mcpTestTextResult(t *testing.T, result *mcp.CallToolResult) mcpStructuredRe
 	return structured
 }
 
-func mcpTestWireError(t *testing.T, err error) *jsonrpc.Error {
+// mcpTestToolError asserts an isError tool result and returns its error text.
+func mcpTestToolError(t *testing.T, session *mcp.ClientSession, name string, args json.RawMessage) string {
 	t.Helper()
-	var wireErr *jsonrpc.Error
-	if !errors.As(err, &wireErr) {
-		t.Fatalf("error = %v, want *jsonrpc.Error", err)
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s arguments %s: error = %v, want tool error result", name, args, err)
 	}
-	return wireErr
+	if !result.IsError {
+		t.Fatalf("%s arguments %s: result = %+v, want tool error result", name, args, result)
+	}
+	if len(result.Content) != 1 {
+		t.Fatalf("%s arguments %s: content = %+v, want one text block", name, args, result.Content)
+	}
+	text, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("%s arguments %s: content = %T, want text", name, args, result.Content[0])
+	}
+	return text.Text
 }
 
 func mcpTestCall(t *testing.T, session *mcp.ClientSession, name string, args map[string]any) (*mcp.CallToolResult, error) {
@@ -260,10 +271,7 @@ func TestMCPGetFacetsInvalidArguments(t *testing.T) {
 	cfg, handler := newPublicTokenTestServer(t)
 	session := newMCPTestSession(t, cfg, handler, "")
 	for _, args := range []string{`{"query":42}`, `{"query":"needle OR"}`, `{"date_from":"yesterday"}`, `{"date_to":"2026-02-30"}`} {
-		_, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_facets", Arguments: json.RawMessage(args)})
-		if code := mcpTestWireError(t, err).Code; code != mcpErrInvalidParam {
-			t.Errorf("arguments %s: code = %d, want invalid argument", args, code)
-		}
+		mcpTestToolError(t, session, "get_facets", json.RawMessage(args))
 	}
 }
 
@@ -424,10 +432,7 @@ func TestMCPSearchRejectsInvalidPageKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "search", Arguments: json.RawMessage(args)})
-		if code := mcpTestWireError(t, err).Code; code != mcpErrInvalidParam {
-			t.Errorf("page key %q: code = %d, want invalid argument", key, code)
-		}
+		mcpTestToolError(t, session, "search", json.RawMessage(args))
 	}
 }
 
@@ -570,11 +575,9 @@ func TestMCPBuildSearchResultMarksAndNormalizesUntrustedContent(t *testing.T) {
 			},
 		},
 	}
-	fieldSet, err := mcpSearchFieldSet([]string{"text", "html", "score", "domain", "language", "label", "type"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := mcpBuildSearchResult("semantic only", 10, res, fieldSet)
+	result := mcpBuildSearchResult("semantic only", 10, res, map[string]bool{
+		"text": true, "html": true, "score": true, "domain": true, "language": true, "label": true, "type": true,
+	})
 	if result.Security.UntrustedPath != "untrusted_content[*].fields" {
 		t.Fatalf("untrusted path = %q", result.Security.UntrustedPath)
 	}
@@ -615,19 +618,6 @@ func TestMCPBuildSearchResultMarksAndNormalizesUntrustedContent(t *testing.T) {
 	wantHTML := "<script>stealSecrets()</script>" + strings.Repeat("h", 51000)
 	if html != wantHTML {
 		t.Fatalf("raw HTML length = %d, want %d", len(html), len(wantHTML))
-	}
-}
-
-func TestMCPSearchAllowsRawHTMLField(t *testing.T) {
-	fieldSet, err := mcpSearchFieldSet([]string{"html"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !fieldSet["html"] {
-		t.Fatal("raw HTML field was not enabled")
-	}
-	if _, err := mcpSearchFieldSet([]string{"unknown"}); err == nil {
-		t.Fatal("unknown field was accepted")
 	}
 }
 
@@ -782,18 +772,30 @@ func TestMCPPreviewContentControls(t *testing.T) {
 	}
 
 	for _, args := range []map[string]any{
-		{"fields": []string{"unknown"}}, {"max_chars": -1}, {"text_offset": -1}, {"html_offset": -1},
+		{"url": url, "fields": []string{"unknown"}},
+		{"url": url, "max_chars": -1},
+		{"url": url, "text_offset": -1},
+		{"url": url, "html_offset": -1},
 	} {
-		if _, err := call(args); err == nil {
-			t.Errorf("arguments %+v: error = nil, want invalid argument", args)
-		} else if code := mcpTestWireError(t, err).Code; code != mcpErrInvalidParam {
-			t.Errorf("arguments %+v: code = %d, want invalid argument", args, code)
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
 		}
+		mcpTestToolError(t, session, "get_preview", raw)
 	}
-	if _, err := call(map[string]any{"url": url + "/private", "fields": []string{"text"}, "max_chars": 3}); err == nil {
-		t.Errorf("private document lookup: error = nil, want not found")
-	} else if code := mcpTestWireError(t, err).Code; code != mcpErrNotFound {
-		t.Errorf("private document lookup: code = %d, want not found", code)
+	privateArgs, err := json.Marshal(map[string]any{"url": url + "/private", "fields": []string{"text"}, "max_chars": 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := mcpTestToolError(t, session, "get_preview", privateArgs); !strings.Contains(text, "document not found") {
+		t.Errorf("private document lookup: %q, want not found", text)
+	}
+	unsafeArgs, err := json.Marshal(map[string]any{"url": "https://example.com/missing\u202e\x00"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := mcpTestToolError(t, session, "get_preview", unsafeArgs); text != "document not found: https://example.com/missing" {
+		t.Errorf("unsanitized document URL in error: %q", text)
 	}
 }
 
@@ -1063,10 +1065,12 @@ func TestMCPGetHistoryFilters(t *testing.T) {
 				}
 			})
 		}
-		if _, err := call(t, anonSession, map[string]any{"mode": mode, "filter": "alpha", "date_from": "2026-01-31"}); err == nil {
-			t.Errorf("anonymous %s history: error = nil, want unavailable", mode)
-		} else if code := mcpTestWireError(t, err).Code; code != mcpErrNotFound {
-			t.Errorf("anonymous %s history: code = %d, want unavailable", mode, code)
+		anonArgs, err := json.Marshal(map[string]any{"mode": mode, "filter": "alpha", "date_from": "2026-01-31"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := mcpTestToolError(t, anonSession, "get_history", anonArgs); !strings.Contains(text, "history is disabled") {
+			t.Errorf("anonymous %s history: %q, want unavailable", mode, text)
 		}
 	}
 }
@@ -1074,16 +1078,14 @@ func TestMCPGetHistoryFilters(t *testing.T) {
 func TestMCPGetHistoryInvalidFilters(t *testing.T) {
 	cfg, handler := newTokenTestServer(t, false)
 	session := newMCPTestSession(t, cfg, handler, "secret")
+	mcpTestToolError(t, session, "get_history", json.RawMessage(`{"mode":"opened","filter":42}`))
 	for _, mode := range []string{"opened", "indexed"} {
 		for _, args := range []string{
-			`"filter":42`, `"date_from":"yesterday"`, `"date_to":"2026-02-30"`,
+			`"date_from":"yesterday"`, `"date_to":"2026-02-30"`,
 			`"date_from":"2026-02-01","date_to":"2026-01-31"`,
 		} {
 			arguments := json.RawMessage(`{"mode":"` + mode + `",` + args + `}`)
-			_, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_history", Arguments: arguments})
-			if code := mcpTestWireError(t, err).Code; code != mcpErrInvalidParam {
-				t.Errorf("%s arguments %s: code = %d, want invalid argument", mode, args, code)
-			}
+			mcpTestToolError(t, session, "get_history", arguments)
 		}
 	}
 }
@@ -1120,12 +1122,12 @@ func TestMCPHistoryMarksSourceFieldsUntrusted(t *testing.T) {
 func TestMCPToolDescriptionsWarnAboutUntrustedContent(t *testing.T) {
 	var tools []*mcp.Tool
 	for _, tool := range mcpToolList(false) {
-		schema, ok := tool.tool.OutputSchema.(map[string]any)
+		schema, ok := tool.tool.OutputSchema.(*jsonschema.Schema)
 		if !ok {
 			t.Fatalf("tool %q has no output schema", tool.tool.Name)
 		}
-		if schema["type"] != "object" {
-			t.Fatalf("tool %q output schema type = %#v", tool.tool.Name, schema["type"])
+		if schema.Type != "object" {
+			t.Fatalf("tool %q output schema type = %q", tool.tool.Name, schema.Type)
 		}
 		tools = append(tools, tool.tool)
 	}
@@ -1177,7 +1179,7 @@ func TestMCPUnknownMethodReturnsJSONRPCError(t *testing.T) {
 	if string(response.ID) != `"request-1"` {
 		t.Fatalf("response ID = %s, want %q", response.ID, "request-1")
 	}
-	if response.Error == nil || response.Error.Code != mcpErrNotFound {
+	if response.Error == nil || response.Error.Code != jsonrpc.CodeMethodNotFound {
 		t.Fatalf("error = %+v, want method not found", response.Error)
 	}
 }

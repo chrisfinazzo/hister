@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +14,6 @@ import (
 	"github.com/asciimoo/nogon/server/testutil"
 
 	"github.com/gorilla/websocket"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestInvalidQueryHTTPResponses(t *testing.T) {
@@ -44,13 +42,12 @@ func TestInvalidQueryHTTPResponses(t *testing.T) {
 					}
 				}
 			}
-			_, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-				Name:      "search",
-				Arguments: map[string]string{"query": input},
-			})
-			wireErr := mcpTestWireError(t, err)
-			if wireErr.Code != mcpErrInvalidParam || !strings.Contains(wireErr.Message, "at character") {
-				t.Errorf("MCP diagnostic: %v", err)
+			args, err := json.Marshal(map[string]string{"query": input})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text := mcpTestToolError(t, session, "search", args); !strings.Contains(text, "at character") {
+				t.Errorf("MCP diagnostic: %s", text)
 			}
 		})
 	}
