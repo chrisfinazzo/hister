@@ -224,7 +224,10 @@ func (p *expressionParser) parseValue(name string, token Token) (*expression, er
 	case searchschema.FieldKindTime:
 		filter, ok := parseTimeFilter(name, token.Value, p.now)
 		if !ok {
-			return nil, diagnostic(token, "expected a comparison with a duration or date, such as %s:<7d or %s:>=2026-01-01", name, name)
+			if strings.Contains(token.Value, "..") {
+				return nil, diagnostic(token, "expected a calendar range in date order. Try %s:2026-04..2026-06", name)
+			}
+			return nil, diagnostic(token, "expected a date or time comparison. Try %s:2026-04, %s:<7d or %s:>=2026-01-01", name, name, name)
 		}
 		e.numeric = filter
 	case searchschema.FieldKindEnum:

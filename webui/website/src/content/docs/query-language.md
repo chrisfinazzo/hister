@@ -118,8 +118,8 @@ You can search within specific fields using the `field:value` syntax:
 - **metadata.KEY:** - Match an exact metadata value, such as `metadata.source:linkding`
 - **type:** - Filter by document type (`web` for websites, `file` or `local` for local files)
 - **visits:** - Filter by visit count, with exact values (`visits:1`), bounded ranges (`visits:2..4`), or open ranges (`visits:10..`)
-- **added:** Filter by when a document was first added, using a relative duration such as `added:>90d` or an absolute date such as `added:>=2026-04-01`
-- **updated:** Filter by when a document was last updated, using a relative duration such as `updated:>90d` or an absolute date such as `updated:<2026-05-01`. Relative durations support seconds (`s`), minutes (`m`), hours (`h`), days (`d`), and weeks (`w`). Absolute dates use `YYYY-MM-DD` and midnight UTC
+- **added:** Filter by when a document was first indexed, as in `added:2026-04`.
+- **updated:** Filter by when a document was last updated, as in `updated:yesterday`.
 - **user_id:** - Filter by user ID (admin use; e.g., `user_id:3`)
 
 **Examples:**
@@ -232,17 +232,24 @@ Finds pages visited 10 or more times. Visit counts and user IDs must be whole nu
 0 to 9007199254740991. Write ranges in increasing order, such as `visits:2..4`. Put the minus
 sign before the field to exclude a value, as in `-visits:1`.
 
-```textplain
-updated:>90d
-```
+Both `added:` and `updated:` accept years, months, days, `today` and `yesterday`.
+Calendar periods use UTC. A range includes both endpoints in full.
 
-Finds pages that have not been updated in more than 90 days. Use `added:>90d` to compare against the time a page was first added. The comparison operators `<`, `<=`, `>`, and `>=` are supported.
+| Query                            | Matches                                |
+| -------------------------------- | -------------------------------------- |
+| `added:2026`                     | First indexed in 2026                  |
+| `updated:2026-04`                | Updated during April 2026              |
+| `added:2026-04-10`               | First indexed on April 10, 2026        |
+| `updated:2026-04-10..2026-04-12` | Updated on April 10, 11 or 12          |
+| `added:..2026-04`                | First indexed by the end of April 2026 |
+| `updated:yesterday..`            | Updated since the start of yesterday   |
 
-```textplain
-updated:>=2026-04-01 updated:<2026-05-01
-```
+Use `updated:today` for the current UTC day or `updated:<24h` for the last 24 hours.
+Durations support seconds (`s`), minutes (`m`), hours (`h`), days (`d`) and weeks (`w`).
+For example, `updated:>90d` finds pages last updated more than 90 days ago.
 
-Finds pages updated during April 2026. Absolute comparisons apply directly to the timestamp. Using the following day as an exclusive upper bound includes the entire final day. Relative comparisons apply to elapsed time, so `updated:>90d` means older than 90 days.
+The operators `<`, `<=`, `>` and `>=` compare dates at midnight UTC. For example,
+`updated:>=2026-04-01 updated:<2026-05-01` is equivalent to `updated:2026-04`.
 
 ```textplain
 user_id:3

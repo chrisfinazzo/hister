@@ -2,9 +2,54 @@ package querybuilder
 
 import (
 	"testing"
+	"time"
 
 	"github.com/blevesearch/bleve/v2"
 )
+
+func TestCalendarFilters(t *testing.T) {
+	idx, err := bleve.NewMemOnly(bleve.NewIndexMapping())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = idx.Close() })
+	for id, timestamp := range map[string]string{
+		"a": "2023-12-31T23:59:59Z",
+		"b": "2024-02-01T00:00:00Z",
+		"c": "2024-02-29T00:00:00Z",
+		"d": "2024-02-29T23:59:59Z",
+		"e": "2024-03-01T00:00:00Z",
+		"f": "2025-01-01T00:00:00Z",
+	} {
+		date, err := time.Parse(time.RFC3339, timestamp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := idx.Index(id, map[string]int64{"added": date.Unix(), "updated": date.AddDate(0, 0, 1).Unix()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		input string
+		want  []string
+	}{
+		{"added:2024-02", []string{"b", "c", "d"}},
+		{"added:2024-02-29", []string{"c", "d"}},
+		{"added:2024", []string{"b", "c", "d", "e"}},
+		{"updated:2024-03-01", []string{"c", "d"}},
+		{"added:2024 -updated:2024-03", []string{"b"}},
+		{"added:(2024-02 OR 2025)", []string{"b", "c", "d", "f"}},
+		{"added:2024-02-01..2024-02-29", []string{"b", "c", "d"}},
+		{"added:2024-02-29..2024-02-29", []string{"c", "d"}},
+		{"updated:2024-02..2024-03", []string{"b", "c", "d", "e"}},
+		{"added:2023-12-31..2024-02", []string{"a", "b", "c", "d"}},
+		{"added:..2024-02", []string{"a", "b", "c", "d"}},
+		{"added:2024-03..", []string{"e", "f"}},
+		{"-added:2024..2025", []string{"a"}},
+	} {
+		t.Run(tt.input, func(t *testing.T) { assertGroupMatches(t, idx, tt.input, tt.want) })
+	}
+}
 
 func TestConvenienceFiltersCannotBeSatisfiedByQueryText(t *testing.T) {
 	for _, input := range []string{"needle site:example.com", "needle has:label"} {

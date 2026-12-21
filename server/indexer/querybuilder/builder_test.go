@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/blevesearch/bleve/v2/search/query"
@@ -568,6 +569,30 @@ func Test_build_relative_time_comparisons(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCalendarDayNames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Start close to midnight UTC so a rolling 24 hour window would differ.
+		time.Sleep(23 * time.Hour)
+		today := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+		for _, tc := range []struct {
+			input string
+			start int
+			end   int
+		}{
+			{"added:today", 0, 1},
+			{"updated:yesterday", -1, 0},
+			{"updated:yesterday..today", -1, 1},
+		} {
+			filter := asNumericRange(t, mustClauses(t, buildBoolQ(t, tc.input))[0])
+			if filter.Min == nil || *filter.Min != float64(today.AddDate(0, 0, tc.start).Unix()) ||
+				filter.Max == nil || *filter.Max != float64(today.AddDate(0, 0, tc.end).Unix()) ||
+				!*filter.InclusiveMin || *filter.InclusiveMax {
+				t.Errorf("%s returned incorrect UTC boundaries: %+v", tc.input, filter)
+			}
+		}
+	})
 }
 
 func Test_build_absolute_date_comparisons(t *testing.T) {

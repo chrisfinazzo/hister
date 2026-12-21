@@ -140,6 +140,17 @@ func TestConvenienceFilterCapabilities(t *testing.T) {
 	for _, field := range capabilities.Fields {
 		visible[field.Name] = field
 	}
+	for _, field := range []string{"added", "updated"} {
+		suggestions := make(map[string]string)
+		for _, option := range capabilities.ValueSets[visible[field].ValueSet] {
+			suggestions[option.Value] = option.Label
+		}
+		for _, day := range []string{"today", "yesterday", "<24h"} {
+			if suggestions[day] == "" {
+				t.Errorf("%s is missing the %q suggestion", field, day)
+			}
+		}
+	}
 	if site, ok := visible["site"]; !ok || site.Description == "" {
 		t.Error("site filter is missing from search capabilities")
 	}

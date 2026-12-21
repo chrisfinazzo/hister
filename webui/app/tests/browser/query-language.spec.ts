@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mockAPI } from './fixtures';
 import { queryFilters, removeQueryFilters, toggleQueryFilter } from '../../src/lib/query-filters';
-import { replaceTimeFilters, timeFilters } from '../../src/lib/time-filters';
+import { customDatesFromQuery, replaceTimeFilters, timeFilters } from '../../src/lib/time-filters';
 import { sortDirectiveFromQuery } from '../../src/lib/sort-directive';
 import { emptySearchCapabilities } from '../../src/lib/search-schema';
 import { queryTokenAt } from '../../src/lib/query-tokens';
@@ -207,6 +207,62 @@ test('removing filters preserves Boolean syntax', () => {
     expect(removeQueryFilters(query, filters)).toBe('privacy');
   }
   expect(queryFilters('NOT domain:example.com', ['domain'])[0].negated).toBe(true);
+});
+
+test('calendar filters fill the inclusive date controls and can be replaced as a unit', () => {
+  for (const [value, from, to] of [
+    ['2024', '2024-01-01', '2024-12-31'],
+    ['2024-02', '2024-02-01', '2024-02-29'],
+    ['2024-02-29', '2024-02-29', '2024-02-29'],
+    ['2024-02-29..2024-03', '2024-02-29', '2024-03-31'],
+    ['..2024-02', '', '2024-02-29'],
+    ['2024-12..', '2024-12-01', ''],
+  ]) {
+    const query = `guide AND updated:${value} added:2023`;
+    expect(customDatesFromQuery(query, 'updated'), query).toEqual({ from, to });
+    expect(replaceTimeFilters(query, 'updated', ['<7d'])).toBe('guide added:2023 updated:<7d');
+  }
+  for (const query of [
+    'updated:2023-02-29',
+    'updated:2024-05..2024-04',
+    'updated:..',
+    '-updated:2024-02',
+    'updated:(2024 OR 2025)',
+  ]) {
+    expect(customDatesFromQuery(query, 'updated'), query).toEqual({ from: '', to: '' });
+    expect(replaceTimeFilters(query, 'updated', ['<7d'])).toBe(`${query} updated:<7d`);
+  }
+});
+
+test('editing a named UTC date range keeps both endpoints inclusive', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2024-03-01T23:15:00Z'));
+  const search = emptySearchCapabilities();
+  search.fields = [
+    { name: 'updated', label: 'Updated', description: '', kind: 'time', facet: 'updated' },
+  ];
+  search.facets = [
+    {
+      name: 'updated',
+      label: 'Updated',
+      queryField: 'updated',
+      kind: 'date_ranges',
+      defaultSize: 5,
+    },
+  ];
+  await mockAPI(page, { config: { search } });
+  await page.goto('/?q=guide%20updated:yesterday..today');
+  await page.getByRole('button', { name: /^Filters/ }).click();
+  await page.getByText('Custom', { exact: true }).click();
+  const dates = page.locator('input[type=date]');
+  await expect(dates.first()).toHaveValue('2024-02-29');
+  await expect(dates.last()).toHaveValue('2024-03-01');
+  await dates.last().fill('2024-02-27');
+  await expect(page.getByRole('searchbox')).toHaveValue('guide updated:yesterday..today');
+  await expect(page.getByRole('alert')).toContainText(
+    'End date must be on or after the start date',
+  );
+  await dates.last().fill('2024-03-04');
+  await expect(page.getByRole('searchbox')).toHaveValue('guide updated:2024-02-29..2024-03-04');
 });
 
 test('date filters respect groups and Boolean alternatives', () => {

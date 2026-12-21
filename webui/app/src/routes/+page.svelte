@@ -752,18 +752,16 @@
   }
 
   function updateCustomDateFilter(field: 'from' | 'to', value: string) {
-    const from = field === 'from' ? value : dateFrom;
-    const to = field === 'to' ? value : dateTo;
+    const from = field === 'from' ? shiftISODate(value, 0) : dateFrom;
+    const to = field === 'to' ? shiftISODate(value, 0) : dateTo;
     dateFrom = from;
     dateTo = to;
-    const filters: string[] = [];
-    if (shiftISODate(from, 0)) filters.push(`>=${from}`);
-    const exclusiveTo = shiftISODate(to, 1);
-    if (exclusiveTo) filters.push(`<${exclusiveTo}`);
+    if (to && from > to) return;
+    const range = from === to ? from : `${from}..${to}`;
     query = replaceTimeFilters(
       query,
       dateFacetDefinition?.queryField ?? '',
-      filters,
+      range ? [range] : [],
       config.search,
     );
   }
@@ -2210,6 +2208,7 @@
                                 <Input
                                   type="date"
                                   value={dateFrom}
+                                  max={dateTo || undefined}
                                   oninput={(event) =>
                                     updateCustomDateFilter('from', event.currentTarget.value)}
                                   class="border-border-brand-muted bg-card-surface text-text-brand font-fira focus-visible:border-nogon-indigo h-7 w-auto min-w-0 border-[2px] px-2 text-xs shadow-none focus-visible:ring-0"
@@ -2220,11 +2219,17 @@
                                 <Input
                                   type="date"
                                   value={dateTo}
+                                  min={dateFrom || undefined}
                                   oninput={(event) =>
                                     updateCustomDateFilter('to', event.currentTarget.value)}
                                   class="border-border-brand-muted bg-card-surface text-text-brand font-fira focus-visible:border-nogon-indigo h-7 w-auto min-w-0 border-[2px] px-2 text-xs shadow-none focus-visible:ring-0"
                                 />
                               </div>
+                              {#if dateTo && dateFrom > dateTo}
+                                <p role="alert" class="mt-1 text-xs">
+                                  End date must be on or after the start date.
+                                </p>
+                              {/if}
                             </details>
                           {/snippet}
                           {#if dateFacetDefinition && currentFacets?.date_histogram?.some((b) => b.count > 0)}

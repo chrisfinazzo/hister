@@ -335,6 +335,61 @@ func parseAbsoluteDateFilter(v string) (string, int64, bool) {
 	return parts[1], date.Unix(), true
 }
 
+// calendarPeriod returns the start of a UTC calendar period and the first
+// instant after it. Use calendar arithmetic for leap days and month lengths.
+func calendarPeriod(value string, now time.Time) (time.Time, time.Time, bool) {
+	if value == "today" || value == "yesterday" {
+		start := now.UTC().Truncate(24 * time.Hour)
+		if value == "yesterday" {
+			start = start.AddDate(0, 0, -1)
+		}
+		return start, start.AddDate(0, 0, 1), true
+	}
+	var layout string
+	var years, months, days int
+	switch len(value) {
+	case len("2006"):
+		layout, years = "2006", 1
+	case len("2006-01"):
+		layout, months = "2006-01", 1
+	case len(time.DateOnly):
+		layout, days = time.DateOnly, 1
+	default:
+		return time.Time{}, time.Time{}, false
+	}
+	start, err := time.Parse(layout, value)
+	if err != nil {
+		return time.Time{}, time.Time{}, false
+	}
+	return start, start.AddDate(years, months, days), true
+}
+
+func calendarFilter(field, value string, now time.Time) (*numericFilter, bool) {
+	first, last, ranged := strings.Cut(value, "..")
+	var min, max *int64
+	if first != "" {
+		start, end, ok := calendarPeriod(first, now)
+		if !ok {
+			return nil, false
+		}
+		min = new(start.Unix())
+		if !ranged {
+			max = new(end.Unix())
+		}
+	}
+	if last != "" {
+		_, end, ok := calendarPeriod(last, now)
+		if !ok {
+			return nil, false
+		}
+		max = new(end.Unix())
+	}
+	if min != nil && max != nil && *min >= *max {
+		return nil, false
+	}
+	return timestampFilter(field, min, max, true, false)
+}
+
 // BuildTimestampRange creates a numeric timestamp range for an indexed time
 // field. It is shared by query syntax and legacy structured API parameters.
 func BuildTimestampRange(field string, min, max *int64, minInclusive, maxInclusive bool) (query.Query, bool) {
@@ -367,6 +422,9 @@ func (f *numericFilter) query() query.Query {
 }
 
 func parseTimeFilter(fieldName, v string, now time.Time) (*numericFilter, bool) {
+	if !strings.HasPrefix(v, "<") && !strings.HasPrefix(v, ">") {
+		return calendarFilter(fieldName, v, now)
+	}
 	comparison, durationSeconds, relative := parseRelativeTimeFilter(v)
 	var cutoff int64
 	if relative {

@@ -931,6 +931,17 @@ func TestSearchFiltersByAbsoluteDate(t *testing.T) {
 	if len(gotURLs) != 2 || !gotURLs[documents[1].URL] || !gotURLs[documents[2].URL] {
 		t.Fatalf("absolute date search returned %#v, want boundary and after documents", res.Documents)
 	}
+
+	const calendarQuery = "added:2025-12..2026-01-01"
+	if n, err := idx.CountByQuery(calendarQuery, nil); err != nil || n != 2 {
+		t.Fatalf("count for %q = %d, %v, want 2", calendarQuery, n, err)
+	}
+	if n, err := idx.DeleteByQuery(calendarQuery, nil, nil); err != nil || n != 2 {
+		t.Fatalf("deleted for %q = %d, %v, want 2", calendarQuery, n, err)
+	}
+	if idx.GetByURLAndUser(documents[2].URL, 0) == nil {
+		t.Fatal("document at midnight after the last day was deleted")
+	}
 }
 
 func TestSearchVisitCountFacets(t *testing.T) {
@@ -1303,6 +1314,7 @@ func TestSemanticSearchKeepsTextConstraints(t *testing.T) {
 		{"energy sol* -notes", []int{0}},
 		{"energy (wind OR domain:b.test)", []int{1, 2}},
 		{"energy added:>=2025-01-01 -title:wind", []int{1}},
+		{"energy added:1970-01..1970-02", []int{0}},
 		{`energy language:en type:web url_re:"/guide$"`, []int{0}},
 	} {
 		t.Run(tc.input, func(t *testing.T) {

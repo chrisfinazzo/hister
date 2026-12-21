@@ -15,7 +15,7 @@ import (
 	"github.com/asciimoo/nogon/server/document"
 )
 
-const Version = 4
+const Version = 5
 
 type FieldKind string
 
@@ -110,6 +110,8 @@ var timeValues = []ValueDefinition{
 	{Value: "<30d", Label: "Last 30 days", FacetBucket: "last_30d", Age: 30 * 24 * time.Hour},
 	{Value: "<365d", Label: "Last year", FacetBucket: "last_year", Age: 365 * 24 * time.Hour},
 	{Value: ">365d", Label: "Older", FacetBucket: "older", Age: 365 * 24 * time.Hour},
+	{Value: "today", Label: "Today (UTC)"},
+	{Value: "yesterday", Label: "Yesterday (UTC)"},
 }
 
 var valueSets = map[string][]ValueDefinition{

@@ -102,12 +102,14 @@
   ];
 
   const dateExamples: QueryExample[] = [
+    { query: 'added:2026-04', description: 'Documents first indexed in April 2026.' },
+    { query: 'updated:today', description: 'Documents updated since midnight UTC.' },
+    {
+      query: 'updated:2026-04-10..2026-04-12',
+      description: 'Documents updated on April 10, 11 or 12, 2026.',
+    },
     { query: 'added:<7d', description: 'Documents first indexed within the last 7 days.' },
     { query: 'updated:>90d', description: 'Documents not updated for more than 90 days.' },
-    {
-      query: 'updated:>=2026-04-01 updated:<2026-05-01',
-      description: 'Documents updated during April 2026.',
-    },
   ];
 
   const sortExamples: QueryExample[] = [
@@ -395,16 +397,18 @@
           <h3 class="font-outfit text-xl font-bold">Filter by date</h3>
           <p class="section-intro">
             <code>added:</code> is the first indexing time. <code>updated:</code> is the last update
-            time. Relative values compare elapsed age: <code>&lt;7d</code> means newer than 7 days,
-            and <code>&gt;90d</code> means older than 90 days.
+            time. Use a year, month, day, <code>today</code> or <code>yesterday</code> to match a
+            whole calendar period in UTC. A range includes both ends. Leave one end open with
+            <code>updated:2026-04..</code> or <code>added:..2026-03</code>.
           </p>
           {@render queryExamples(dateExamples)}
           <p class="text-text-brand-secondary mt-4 text-sm leading-relaxed">
             Durations support seconds (<code>s</code>), minutes (<code>m</code>), hours (<code>
               h
-            </code>), days (<code>d</code>), and weeks (<code>w</code>). Absolute dates use
-            <code>YYYY-MM-DD</code> at midnight UTC. Use the following day as an exclusive upper bound
-            to include an entire day.
+            </code>), days (<code>d</code>), and weeks (<code>w</code>). Use
+            <code>updated:&lt;24h</code>
+            for the last 24 hours. A comparison such as <code>added:&gt;=2026-04-01</code> uses midnight
+            UTC on that date.
           </p>
         </div>
         <div>
