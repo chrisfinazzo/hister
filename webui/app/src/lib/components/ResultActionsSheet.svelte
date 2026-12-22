@@ -120,7 +120,8 @@
     showCloseButton={false}
     class="border-brutal-border bg-card-surface top-auto bottom-0 left-0 max-h-[85dvh] w-full max-w-none translate-x-0 translate-y-0 gap-4 overflow-y-auto overscroll-contain rounded-none border-[3px] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-none"
     onkeydown={(event) => {
-      if (event.key !== 'Escape') event.stopPropagation();
+      // Bits UI listens for Tab on the document to wrap focus inside the sheet.
+      if (event.key !== 'Escape' && event.key !== 'Tab') event.stopPropagation();
     }}
   >
     <div class="flex items-center justify-between gap-2">

@@ -866,12 +866,18 @@ test('result actions use a bottom sheet on phones and a dropdown on desktop', as
       await page.keyboard.press('Tab');
       await expect(sheet.locator(':focus')).toHaveCount(1);
     }
+    const close = sheet.getByRole('button', { name: 'Close result actions' });
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(sheet.getByRole('button', { name: 'Delete result', exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
     await expect(trigger).toBeFocused();
     await expect(page).toHaveURL(/q=article/);
     await trigger.click();
-    await sheet.getByRole('button', { name: 'Close result actions' }).click();
+    await close.click();
     await expect(trigger).toBeFocused();
   } else {
     await expect(page.getByRole('menu')).toBeVisible();
