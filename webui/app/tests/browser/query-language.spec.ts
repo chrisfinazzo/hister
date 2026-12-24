@@ -253,16 +253,18 @@ test('editing a named UTC date range keeps both endpoints inclusive', async ({ p
   await page.goto('/?q=guide%20updated:yesterday..today');
   await page.getByRole('button', { name: /^Filters/ }).click();
   await page.getByText('Custom', { exact: true }).click();
-  const dates = page.locator('input[type=date]');
-  await expect(dates.first()).toHaveValue('2024-02-29');
-  await expect(dates.last()).toHaveValue('2024-03-01');
-  await dates.last().fill('2024-02-27');
+  const from = page.getByLabel('From', { exact: true });
+  const to = page.getByLabel('To', { exact: true });
+  await expect(from).toHaveValue('2024-02-29');
+  await expect(to).toHaveValue('2024-03-01');
+  await to.fill('2024-02-27');
   await expect(page.getByRole('searchbox')).toHaveValue('guide updated:yesterday..today');
   await expect(page.getByRole('alert')).toContainText(
     'End date must be on or after the start date',
   );
-  await dates.last().fill('2024-03-04');
+  await to.fill('2024-03-04');
   await expect(page.getByRole('searchbox')).toHaveValue('guide updated:2024-02-29..2024-03-04');
+  await expect(to).toBeFocused();
 });
 
 test('date filters respect groups and Boolean alternatives', () => {

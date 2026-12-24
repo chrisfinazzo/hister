@@ -1237,6 +1237,26 @@ test.describe('shared preview navigation', () => {
   });
 });
 
+test('the result count stays in view while scrolling search results', async ({ page }) => {
+  const documents = Array.from({ length: 18 }, (_, i) => ({
+    id: `document-${i}`,
+    url: `https://example.com/article-${i}`,
+    title: `Saved article ${i + 1}`,
+    text: 'An indexed article with enough text to identify the result.',
+  }));
+  await page.routeWebSocket('**/search', (socket) => {
+    socket.onMessage(() => socket.send(JSON.stringify({ documents, total: documents.length })));
+  });
+  await page.goto('/?q=article');
+  const count = page.getByText('18 results', { exact: true });
+  await expect(count).toBeInViewport({ ratio: 1 });
+  const lastResult = page.getByRole('link', { name: 'Saved article 18', exact: true });
+  await expect(lastResult).not.toBeInViewport();
+  await lastResult.scrollIntoViewIfNeeded();
+  await expect(lastResult).toBeInViewport();
+  await expect(count).toBeInViewport({ ratio: 1 });
+});
+
 test('the compact toolbar keeps filters and sorting visible and secondary actions accessible', async ({
   page,
   isMobile,
@@ -1316,18 +1336,35 @@ test('the compact toolbar keeps filters and sorting visible and secondary action
     );
     await page.screenshot({ path: test.info().outputPath(`compact-toolbar-${width}.png`) });
   }
-  await toolbar.getByRole('button', { name: /^Filters/ }).click();
-  await expect(
-    page.getByRole('menu').getByRole('button', { name: 'example.com (1)' }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  const filtersButton = toolbar.getByRole('button', { name: /^Filters/ });
+  const filterPanel = isMobile
+    ? page.getByRole('dialog', { name: 'Filters' })
+    : page.getByRole('menu');
+  await filtersButton.click();
+  await expect(filterPanel.getByRole('button', { name: 'example.com (1)' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await page.keyboard.press('Escape');
+  if (isMobile) await expect(filtersButton).toBeFocused();
   await toolbar.getByRole('button', { name: 'Sort: Relevance' }).click();
   const newest = page.getByRole('menu').getByRole('button', { name: 'Newest', exact: true });
   await newest.focus();
   await newest.press('Enter');
   await expect(input).toHaveValue('article domain:example.com sort:date');
   await expect(toolbar.getByRole('button', { name: 'Sort: Newest' })).toContainText('Newest');
-  await filters.getByRole('button', { name: 'Remove Domain: example.com filter' }).click();
+  if (isMobile) {
+    await filtersButton.click();
+    const clear = filterPanel.getByRole('button', { name: 'Clear filters' });
+    await expect(clear).toBeInViewport({ ratio: 1 });
+    await clear.click();
+    await expect(clear).toBeDisabled();
+    await filterPanel.getByRole('button', { name: 'Done' }).click();
+    await expect(filterPanel).toBeHidden();
+    await expect(filtersButton).toBeFocused();
+  } else {
+    await filters.getByRole('button', { name: 'Remove Domain: example.com filter' }).click();
+  }
   await expect(input).toHaveValue('article sort:date');
   await expect(filters).toHaveCount(0);
   await expect(webSearch).toHaveAttribute(
@@ -1361,6 +1398,20 @@ test('the compact toolbar keeps filters and sorting visible and secondary action
   await webSearch.focus();
   await webSearch.press('Enter');
   await expect(page).toHaveURL('https://example.com/search?q=missing');
+});
+
+test('search shortcuts resume if clearing a filter removes the filter button', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'Only the mobile filter sheet has its own Clear filters action');
+  await page.goto('/?q=article%20label%3Areading');
+  await page.getByRole('button', { name: /^Filters/ }).click();
+  const sheet = page.getByRole('dialog', { name: 'Filters' });
+  await sheet.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(sheet).toBeHidden();
+  await page.keyboard.press('/');
+  await expect(page.getByRole('searchbox')).toBeFocused();
 });
 
 test('connection failures remain visible and retry restores search without routine status clutter', async ({

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack, type Component } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { buildPreviewUrl, PreviewState } from '#lib/preview.svelte.js';
   import { resolve } from '$app/paths';
   import { beforeNavigate } from '$app/navigation';
@@ -577,7 +578,8 @@
   // facetsCache maps a canonical query key to the fetched FacetsResult.
   let facetsCache = $state(new Map<string, FacetsResult>());
   let facetsLoading = $state(false);
-  let filtersDropdownOpen = $state(false);
+  const mobileFilterLayout = new MediaQuery('(width < 48rem)');
+  let filtersOpen = $state(false);
   let actionsOpen = $state(false);
   let sortDropdownOpen = $state(false);
   // Maps facet name (e.g. "domains", "languages") to the requested top-N size.
@@ -627,10 +629,6 @@
     facetSizes = new Map(facetSizes).set(name, facetSize(name) + increment);
     fetchFacets();
   }
-
-  $effect(() => {
-    if (filtersDropdownOpen) fetchFacets();
-  });
 
   // Invalidate cache and reset sizes when the canonical query changes.
   $effect(() => {
@@ -735,6 +733,14 @@
   }
   const visibleTermFacets = $derived(termFacetDefinitions.filter(showFacetCategory));
   const showFiltersButton = $derived(config.search.facets.length > 0 || activeFilterCount > 0);
+
+  $effect(() => {
+    if (!isSearching || !showFiltersButton) {
+      filtersOpen = false;
+    } else if (filtersOpen) {
+      void fetchFacets();
+    }
+  });
 
   function toggleQueryToken(prefix: string, value: string) {
     query = toggleQueryFilter(query, prefix, value, config.search);
@@ -1355,7 +1361,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (actionsOpen || e.defaultPrevented || isIMEKeyboardEvent(e)) return;
+    if (actionsOpen || filtersOpen || e.defaultPrevented || isIMEKeyboardEvent(e)) return;
     if (
       !isSearching &&
       (e.key === 'Tab' ||
@@ -2078,685 +2084,733 @@
 
     <div class="flex min-h-0 flex-1 overflow-hidden" bind:this={previewState.container}>
       {#if !previewState.fullscreen || !showPreviewPanel}
-        <ScrollArea class="results-scroll min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div class="bg-card-surface flex min-h-0 min-w-0 flex-1 flex-col">
           <div
-            class="results-list w-full max-w-[70em] space-y-3 overflow-x-hidden px-3 py-2 md:px-6"
-            class:results-list-panel={showPreviewPanel}
-            aria-busy={isSearchLoading}
+            class="results-toolbar flex w-full max-w-[70em] shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2 md:px-7"
           >
-            {#if deleteError}
-              <div
-                class="border-nogon-rose bg-nogon-rose/10 text-nogon-rose flex items-center justify-between gap-2 border-[2px] px-3 py-2 text-sm"
-              >
-                <span class="font-inter">{deleteError}</span>
-                <button
-                  class="shrink-0 cursor-pointer opacity-60 hover:opacity-100"
-                  onclick={() => (deleteError = null)}
-                  aria-label="Dismiss"
-                >
-                  ✕
-                </button>
-              </div>
-            {/if}
-            <div
-              class="results-toolbar flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 py-2"
-            >
-              <span class="font-inter text-text-brand-muted min-w-0 text-sm font-medium">
-                {#if isSearchLoading}
-                  Searching…
-                {:else if !searchPending && lastResults?.error}
-                  Invalid query
-                {:else if !searchPending && lastResults}
-                  {resultCount} {resultCount === 1 ? 'result' : 'results'}
-                {/if}
-              </span>
-              <div class="flex min-w-0 flex-wrap items-center justify-end gap-1">
-                {#if showFiltersButton}
-                  <DropdownMenu.Root bind:open={filtersDropdownOpen}>
+            <span class="font-inter text-text-brand-muted min-w-0 text-sm font-medium">
+              {#if isSearchLoading}
+                Searching…
+              {:else if !searchPending && lastResults?.error}
+                Invalid query
+              {:else if !searchPending && lastResults}
+                {resultCount} {resultCount === 1 ? 'result' : 'results'}
+              {/if}
+            </span>
+            <div class="flex min-w-0 flex-wrap items-center justify-end gap-1">
+              {#if showFiltersButton}
+                {@const filterButtonClass = `font-inter min-h-10 gap-1 px-2 text-xs has-[>svg]:px-2 ${
+                  filtersOpen || activeFilterCount > 0
+                    ? 'text-nogon-indigo'
+                    : 'text-text-brand-muted hover:text-nogon-indigo'
+                }`}
+                {#snippet filterButtonLabel()}
+                  <Filter class="size-3" />
+                  Filters
+                  {#if activeFilterCount > 0}
+                    <span
+                      class="bg-nogon-indigo text-background flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-bold"
+                    >
+                      {activeFilterCount}
+                    </span>
+                  {/if}
+                {/snippet}
+                {#snippet filterOptions()}
+                  <div class="space-y-3">
+                    {#snippet facetSection(
+                      facet: SearchFacetDefinition,
+                      activeFilters: Set<string>,
+                      showSeparator: boolean,
+                    )}
+                      {@const Icon = facetIcons[facet.icon ?? ''] ?? Filter}
+                      {#if showSeparator}
+                        <Separator class="bg-border-brand-muted" />
+                      {/if}
+                      <div class="space-y-1.5">
+                        <p
+                          class="font-inter text-text-brand-muted flex items-center gap-1.5 text-xs font-semibold"
+                        >
+                          <Icon class="size-3" />
+                          {facet.label}
+                        </p>
+                        <div class="flex flex-wrap gap-1">
+                          {#each facetTerms(facet) as { term, count, label } (term)}
+                            <button
+                              class="font-inter max-w-full cursor-pointer rounded-none border-[2px] px-2 py-0.5 text-xs break-words transition-colors max-md:min-h-11 max-md:px-3 max-md:text-sm {activeFilters.has(
+                                term,
+                              )
+                                ? 'border-nogon-indigo bg-nogon-indigo text-background'
+                                : 'border-border-brand-muted text-text-brand-secondary hover:border-nogon-indigo hover:text-nogon-indigo'}"
+                              onclick={() => toggleQueryToken(facet.queryField, term)}
+                              aria-pressed={activeFilters.has(term)}
+                            >
+                              {label ?? term}
+                              <span class="opacity-60">({count})</span>
+                            </button>
+                          {/each}
+                        </div>
+                        {#if currentFacets?.terms?.[facet.name]?.other}
+                          <button
+                            class="font-inter text-text-brand-muted hover:text-nogon-indigo mt-1 cursor-pointer text-xs underline-offset-2 hover:underline max-md:min-h-11 max-md:text-sm"
+                            onclick={() => loadMoreFacet(facet.name)}
+                          >
+                            Load more
+                          </button>
+                        {/if}
+                      </div>
+                    {/snippet}
+                    {#if facetsLoading}
+                      <p class="font-inter text-text-brand-muted text-xs" role="status">
+                        Loading filters…
+                      </p>
+                    {/if}
+                    {#each visibleTermFacets as facet, index (facet.name)}
+                      {@render facetSection(facet, activeFiltersForFacet(facet.name), index > 0)}
+                    {/each}
+                    {#snippet customDateInputs()}
+                      <details class="group/custom w-full">
+                        <summary
+                          class="font-inter text-text-brand-muted hover:text-nogon-indigo cursor-pointer list-none text-xs underline-offset-2 hover:underline max-md:flex max-md:min-h-11 max-md:items-center max-md:text-sm"
+                        >
+                          Custom
+                        </summary>
+                        <div
+                          class="mt-1.5 grid grid-cols-[auto_1fr] items-center gap-x-1.5 gap-y-2"
+                        >
+                          <label
+                            for="filter-date-from"
+                            class="font-inter text-text-brand-secondary text-xs"
+                          >
+                            From
+                          </label>
+                          <Input
+                            id="filter-date-from"
+                            type="date"
+                            value={dateFrom}
+                            max={dateTo || undefined}
+                            oninput={(event) =>
+                              updateCustomDateFilter('from', event.currentTarget.value)}
+                            class="border-border-brand-muted bg-card-surface text-text-brand font-fira focus-visible:border-nogon-indigo h-7 w-auto min-w-0 border-[2px] px-2 text-xs shadow-none focus-visible:ring-0 max-md:h-11 max-md:text-base"
+                          />
+                          <label
+                            for="filter-date-to"
+                            class="font-inter text-text-brand-secondary text-xs"
+                          >
+                            To
+                          </label>
+                          <Input
+                            id="filter-date-to"
+                            type="date"
+                            value={dateTo}
+                            min={dateFrom || undefined}
+                            oninput={(event) =>
+                              updateCustomDateFilter('to', event.currentTarget.value)}
+                            class="border-border-brand-muted bg-card-surface text-text-brand font-fira focus-visible:border-nogon-indigo h-7 w-auto min-w-0 border-[2px] px-2 text-xs shadow-none focus-visible:ring-0 max-md:h-11 max-md:text-base"
+                          />
+                        </div>
+                        {#if dateTo && dateFrom > dateTo}
+                          <p role="alert" class="mt-1 text-xs">
+                            End date must be on or after the start date.
+                          </p>
+                        {/if}
+                      </details>
+                    {/snippet}
+                    {#if dateFacetDefinition}
+                      {@const DateIcon = facetIcons[dateFacetDefinition.icon ?? ''] ?? Filter}
+                      {#if visibleTermFacets.length > 0}
+                        <Separator class="bg-border-brand-muted" />
+                      {/if}
+                      <div class="space-y-1.5">
+                        <p
+                          class="font-inter text-text-brand-muted flex items-center gap-1.5 text-xs font-semibold"
+                        >
+                          <DateIcon class="size-3" />
+                          {dateFacetDefinition.label}
+                        </p>
+                        {#if currentFacets?.date_histogram?.some((b) => b.count > 0)}
+                          <div class="flex flex-col gap-1">
+                            {#each currentFacets.date_histogram as { name, count } (name)}
+                              {#if count > 0}
+                                <button
+                                  class="font-inter flex cursor-pointer items-center justify-between rounded-none border-[2px] px-2 py-1 text-xs transition-colors max-md:min-h-11 max-md:px-3 max-md:text-sm {activeDateBucket ===
+                                  name
+                                    ? 'border-nogon-indigo bg-nogon-indigo text-background'
+                                    : 'border-border-brand-muted text-text-brand-secondary hover:border-nogon-indigo hover:text-nogon-indigo'}"
+                                  onclick={() => toggleDateBucket(name)}
+                                  aria-pressed={activeDateBucket === name}
+                                >
+                                  <span>
+                                    {dateFacetValues.find((value) => value.facetBucket === name)
+                                      ?.label ?? name}
+                                  </span>
+                                  <span class="opacity-60">{count}</span>
+                                </button>
+                              {/if}
+                            {/each}
+                          </div>
+                        {/if}
+                        {@render customDateInputs()}
+                      </div>
+                    {:else if !facetsLoading && visibleTermFacets.length === 0}
+                      <p class="font-inter text-text-brand-muted text-xs">
+                        No filter values for this search.
+                      </p>
+                    {/if}
+                  </div>
+                {/snippet}
+                {#if mobileFilterLayout.current}
+                  <Dialog.Root bind:open={filtersOpen}>
+                    <Dialog.Trigger>
+                      {#snippet child({ props })}
+                        <Button {...props} variant="ghost" size="sm" class={filterButtonClass}>
+                          {@render filterButtonLabel()}
+                        </Button>
+                      {/snippet}
+                    </Dialog.Trigger>
+                    <Dialog.Content
+                      showCloseButton={false}
+                      class="border-brutal-border bg-card-surface top-auto bottom-0 left-0 flex max-h-[85dvh] w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-x-0 border-t-[3px] border-b-0 p-0 sm:max-w-none"
+                    >
+                      <Dialog.Header
+                        class="border-border-brand-muted shrink-0 border-b px-4 py-3 text-left"
+                      >
+                        <Dialog.Title class="font-outfit text-text-brand text-xl font-bold">
+                          Filters
+                        </Dialog.Title>
+                        <Dialog.Description class="sr-only">
+                          Filters apply as you select them.
+                        </Dialog.Description>
+                      </Dialog.Header>
+                      <div class="min-h-0 overflow-y-auto overscroll-contain px-4 py-4">
+                        {@render filterOptions()}
+                      </div>
+                      <Dialog.Footer
+                        class="border-border-brand-muted bg-card-surface flex shrink-0 flex-row items-center justify-between border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+                      >
+                        <Button
+                          variant="outline"
+                          class="min-h-11"
+                          disabled={activeFilterCount === 0}
+                          onclick={clearFilters}
+                        >
+                          Clear filters
+                        </Button>
+                        <Dialog.Close>
+                          {#snippet child({ props })}
+                            <Button {...props} class="min-h-11">Done</Button>
+                          {/snippet}
+                        </Dialog.Close>
+                      </Dialog.Footer>
+                    </Dialog.Content>
+                  </Dialog.Root>
+                {:else}
+                  <DropdownMenu.Root bind:open={filtersOpen}>
                     <DropdownMenu.Trigger>
                       {#snippet child({ props })}
-                        <Button
-                          {...props}
-                          variant="ghost"
-                          size="sm"
-                          class="font-inter min-h-10 gap-1 px-2 text-xs has-[>svg]:px-2 {filtersDropdownOpen ||
-                          activeFilterCount > 0
-                            ? 'text-nogon-indigo'
-                            : 'text-text-brand-muted hover:text-nogon-indigo'}"
-                        >
-                          <Filter class="size-3" />
-                          Filters
-                          {#if activeFilterCount > 0}
-                            <span
-                              class="bg-nogon-indigo text-background flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-bold"
-                            >
-                              {activeFilterCount}
-                            </span>
-                          {/if}
+                        <Button {...props} variant="ghost" size="sm" class={filterButtonClass}>
+                          {@render filterButtonLabel()}
                         </Button>
                       {/snippet}
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Content
                       class="border-brutal-border bg-card-surface w-80 rounded-none border-[3px] p-3 shadow-[4px_4px_0_var(--brutal-shadow)]"
                     >
-                      <div class="space-y-3">
-                        {#snippet facetSection(
-                          facet: SearchFacetDefinition,
-                          activeFilters: Set<string>,
-                          showSeparator: boolean,
-                        )}
-                          {@const Icon = facetIcons[facet.icon ?? ''] ?? Filter}
-                          {#if showSeparator}
-                            <Separator class="bg-border-brand-muted" />
-                          {/if}
-                          <div class="space-y-1.5">
-                            <p
-                              class="font-inter text-text-brand-muted flex items-center gap-1.5 text-xs font-semibold"
-                            >
-                              <Icon class="size-3" />
-                              {facet.label}
-                            </p>
-                            <div class="flex flex-wrap gap-1">
-                              {#each facetTerms(facet) as { term, count, label } (term)}
-                                <button
-                                  class="font-inter cursor-pointer rounded-none border-[2px] px-2 py-0.5 text-xs transition-colors {activeFilters.has(
-                                    term,
-                                  )
-                                    ? 'border-nogon-indigo bg-nogon-indigo text-background'
-                                    : 'border-border-brand-muted text-text-brand-secondary hover:border-nogon-indigo hover:text-nogon-indigo'}"
-                                  onclick={() => toggleQueryToken(facet.queryField, term)}
-                                  aria-pressed={activeFilters.has(term)}
-                                >
-                                  {label ?? term}
-                                  <span class="opacity-60">({count})</span>
-                                </button>
-                              {/each}
-                            </div>
-                            {#if currentFacets?.terms?.[facet.name]?.other}
-                              <button
-                                class="font-inter text-text-brand-muted hover:text-nogon-indigo mt-1 cursor-pointer text-xs underline-offset-2 hover:underline"
-                                onclick={() => loadMoreFacet(facet.name)}
-                              >
-                                Load more
-                              </button>
-                            {/if}
-                          </div>
-                        {/snippet}
-                        {#if facetsLoading}
-                          <p class="font-inter text-text-brand-muted text-xs">Loading filters…</p>
-                        {:else}
-                          {#each visibleTermFacets as facet, index (facet.name)}
-                            {@render facetSection(
-                              facet,
-                              activeFiltersForFacet(facet.name),
-                              index > 0,
-                            )}
-                          {/each}
-                          {#snippet customDateInputs()}
-                            <details class="group/custom w-full">
-                              <summary
-                                class="font-inter text-text-brand-muted hover:text-nogon-indigo cursor-pointer list-none text-xs underline-offset-2 hover:underline"
-                              >
-                                Custom
-                              </summary>
-                              <div
-                                class="mt-1.5 grid grid-cols-[auto_1fr] items-center gap-x-1.5 gap-y-2"
-                              >
-                                <span class="font-inter text-text-brand-secondary text-xs">
-                                  From:
-                                </span>
-                                <Input
-                                  type="date"
-                                  value={dateFrom}
-                                  max={dateTo || undefined}
-                                  oninput={(event) =>
-                                    updateCustomDateFilter('from', event.currentTarget.value)}
-                                  class="border-border-brand-muted bg-card-surface text-text-brand font-fira focus-visible:border-nogon-indigo h-7 w-auto min-w-0 border-[2px] px-2 text-xs shadow-none focus-visible:ring-0"
-                                />
-                                <span class="font-inter text-text-brand-secondary text-xs">
-                                  To:
-                                </span>
-                                <Input
-                                  type="date"
-                                  value={dateTo}
-                                  min={dateFrom || undefined}
-                                  oninput={(event) =>
-                                    updateCustomDateFilter('to', event.currentTarget.value)}
-                                  class="border-border-brand-muted bg-card-surface text-text-brand font-fira focus-visible:border-nogon-indigo h-7 w-auto min-w-0 border-[2px] px-2 text-xs shadow-none focus-visible:ring-0"
-                                />
-                              </div>
-                              {#if dateTo && dateFrom > dateTo}
-                                <p role="alert" class="mt-1 text-xs">
-                                  End date must be on or after the start date.
-                                </p>
-                              {/if}
-                            </details>
-                          {/snippet}
-                          {#if dateFacetDefinition && currentFacets?.date_histogram?.some((b) => b.count > 0)}
-                            {@const DateIcon = facetIcons[dateFacetDefinition.icon ?? ''] ?? Filter}
-                            {#if visibleTermFacets.length > 0}
-                              <Separator class="bg-border-brand-muted" />
-                            {/if}
-                            <div class="space-y-1.5">
-                              <p
-                                class="font-inter text-text-brand-muted flex items-center gap-1.5 text-xs font-semibold"
-                              >
-                                <DateIcon class="size-3" />
-                                {dateFacetDefinition.label}
-                              </p>
-                              <div class="flex flex-col gap-1">
-                                {#each currentFacets.date_histogram as { name, count } (name)}
-                                  {#if count > 0}
-                                    <button
-                                      class="font-inter flex cursor-pointer items-center justify-between rounded-none border-[2px] px-2 py-1 text-xs transition-colors {activeDateBucket ===
-                                      name
-                                        ? 'border-nogon-indigo bg-nogon-indigo text-background'
-                                        : 'border-border-brand-muted text-text-brand-secondary hover:border-nogon-indigo hover:text-nogon-indigo'}"
-                                      onclick={() => toggleDateBucket(name)}
-                                    >
-                                      <span>
-                                        {dateFacetValues.find((value) => value.facetBucket === name)
-                                          ?.label ?? name}
-                                      </span>
-                                      <span class="opacity-60">{count}</span>
-                                    </button>
-                                  {/if}
-                                {/each}
-                              </div>
-                              {@render customDateInputs()}
-                            </div>
-                          {:else if dateFacetDefinition}
-                            {@const DateIcon = facetIcons[dateFacetDefinition.icon ?? ''] ?? Filter}
-                            <div class="space-y-1.5">
-                              <p
-                                class="font-inter text-text-brand-muted flex items-center gap-1.5 text-xs font-semibold"
-                              >
-                                <DateIcon class="size-3" />
-                                {dateFacetDefinition.label}
-                              </p>
-                              {@render customDateInputs()}
-                            </div>
-                          {/if}
-                          {#if !termFacetDefinitions.some((facet) => currentFacets?.terms?.[facet.name]?.terms?.length) && !currentFacets?.date_histogram?.some((bucket) => bucket.count > 0)}
-                            <p class="font-inter text-text-brand-muted text-xs">
-                              No matching filter values. Remove an active filter to broaden your
-                              search.
-                            </p>
-                          {/if}
-                        {/if}
-                      </div>
+                      {@render filterOptions()}
                     </DropdownMenu.Content>
                   </DropdownMenu.Root>
                 {/if}
-                {#if sortOptions.length > 1}
-                  <DropdownMenu.Root bind:open={sortDropdownOpen}>
-                    <DropdownMenu.Trigger>
-                      {#snippet child({ props })}
-                        <Button
-                          {...props}
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Sort: ${currentSortLabel}`}
-                          title={`Sort: ${currentSortLabel}`}
-                          class="font-inter min-h-10 gap-1 px-2 text-xs has-[>svg]:px-2 {sortDropdownOpen ||
-                          currentSort
-                            ? 'text-nogon-indigo'
-                            : 'text-text-brand-muted hover:text-nogon-indigo'}"
-                        >
-                          <ArrowUpDown class="size-3" />
-                          <span class="max-w-28 truncate">
-                            {currentSort ? currentSortLabel : 'Sort'}
-                          </span>
-                        </Button>
-                      {/snippet}
-                    </DropdownMenu.Trigger>
-                    <DropdownMenu.Content
-                      class="border-brutal-border bg-card-surface w-52 rounded-none border-[3px] p-3 shadow-[4px_4px_0_var(--brutal-shadow)]"
-                    >
-                      <div class="space-y-1.5">
-                        <p
-                          class="font-inter text-text-brand-muted flex items-center gap-1.5 text-xs font-semibold"
-                        >
-                          <ArrowUpDown class="size-3" />
-                          Sort by
-                        </p>
-                        <div class="flex flex-col gap-1">
-                          {#each sortOptions as { value, label } (value)}
-                            <button
-                              class="font-inter flex cursor-pointer items-center gap-2 rounded-none border-[2px] px-2 py-1 text-xs transition-colors {currentSort ===
-                              value
-                                ? 'border-nogon-indigo bg-nogon-indigo text-background'
-                                : 'border-border-brand-muted text-text-brand-secondary hover:border-nogon-indigo hover:text-nogon-indigo'}"
-                              onclick={() => {
-                                setSort(value);
-                                sortDropdownOpen = false;
-                              }}
-                              onkeydown={(event) => {
-                                if (event.key !== 'Escape') event.stopPropagation();
-                              }}
-                            >
-                              {label}
-                              {#if currentSort === value}
-                                <Check class="ml-auto size-3" />
-                              {/if}
-                            </button>
-                          {/each}
-                        </div>
-                      </div>
-                    </DropdownMenu.Content>
-                  </DropdownMenu.Root>
-                {/if}
-                {#if config.searchUrl}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    class="font-inter text-text-brand-muted hover:text-nogon-coral min-h-10 gap-1 px-2 text-xs has-[>svg]:px-2"
-                    href={getSearchUrl(config.searchUrl, query)}
-                    aria-label="Search the web"
-                    title="Search the web"
-                    onkeydown={(event) => {
-                      if (event.key !== 'Escape') event.stopPropagation();
-                    }}
-                  >
-                    <ExternalLink class="size-3" />
-                    Web
-                  </Button>
-                {/if}
-                <Popover.Root bind:open={actionsOpen}>
-                  <Popover.Trigger>
+              {/if}
+              {#if sortOptions.length > 1}
+                <DropdownMenu.Root bind:open={sortDropdownOpen}>
+                  <DropdownMenu.Trigger>
                     {#snippet child({ props })}
                       <Button
                         {...props}
                         variant="ghost"
-                        size="icon"
-                        aria-label="Actions"
-                        title="Actions"
-                        class="font-inter {actionsOpen
+                        size="sm"
+                        aria-label={`Sort: ${currentSortLabel}`}
+                        title={`Sort: ${currentSortLabel}`}
+                        class="font-inter min-h-10 gap-1 px-2 text-xs has-[>svg]:px-2 {sortDropdownOpen ||
+                        currentSort
                           ? 'text-nogon-indigo'
                           : 'text-text-brand-muted hover:text-nogon-indigo'}"
                       >
-                        <Ellipsis class="size-4" />
+                        <ArrowUpDown class="size-3" />
+                        <span class="max-w-28 truncate">
+                          {currentSort ? currentSortLabel : 'Sort'}
+                        </span>
                       </Button>
                     {/snippet}
-                  </Popover.Trigger>
-                  <Popover.Portal>
-                    <Popover.Content
-                      aria-label="Search actions"
-                      sideOffset={4}
-                      align="end"
-                      class="border-brutal-border bg-card-surface z-50 max-h-(--bits-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-none border-[3px] p-3 shadow-[4px_4px_0_var(--brutal-shadow)]"
-                    >
-                      <div class="space-y-3">
-                        <PreferenceGroup group="search" />
-                        <PreferenceStatus sessionOnly />
-                        <a
-                          href={resolve('/preferences')}
-                          class="font-inter text-nogon-indigo inline-block text-xs font-semibold underline underline-offset-2"
-                        >
-                          My preferences
-                        </a>
-                        <Separator class="bg-border-brand-muted" />
-                        {#if pinPrefix && query.trim()}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            class="font-inter text-text-brand-secondary hover:text-nogon-indigo w-full justify-start text-sm"
-                            onclick={() => {
-                              setSearchPinned(query, !currentSearchPinned);
-                              actionsOpen = false;
-                            }}
-                          >
-                            {#if currentSearchPinned}
-                              <PinOff class="size-4" /> Unpin search
-                            {:else}
-                              <Pin class="size-4" /> Pin search
-                            {/if}
-                          </Button>
-                          <Separator class="bg-border-brand-muted" />
-                        {/if}
-                        {#if hasResults && previewState.isDesktop && !previewState.panelOpen && previewState.available}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            class="font-inter text-text-brand-secondary hover:text-nogon-indigo w-full justify-start gap-2 text-xs"
-                            onclick={() => {
-                              previewState.setPanelOpen(true);
-                              actionsOpen = false;
-                            }}
-                          >
-                            <Eye class="size-3" />
-                            Show preview
-                          </Button>
-                          <Separator class="bg-border-brand-muted" />
-                        {/if}
-                        {#if hasResults}
-                          <div class="space-y-2">
-                            <p
-                              class="font-inter text-text-brand-muted flex items-center gap-1.5 text-xs font-semibold"
-                            >
-                              <Download class="size-3" />
-                              {hasMoreToExport
-                                ? 'Export results'
-                                : `Export ${totalResults} ${totalResults === 1 ? 'result' : 'results'}`}
-                            </p>
-                            {#if hasMoreToExport}
-                              <select
-                                aria-label="Export scope"
-                                bind:value={exportScope}
-                                disabled={!!exportRequest}
-                                class="border-border-brand-muted bg-card-surface text-text-brand w-full rounded border px-2 py-1 text-sm"
-                              >
-                                <option value="loaded">
-                                  {totalResults} loaded {totalResults === 1 ? 'result' : 'results'}
-                                </option>
-                                <option value="all">
-                                  {exportTotal === undefined
-                                    ? 'All matches'
-                                    : `All ${exportTotal} matches`}
-                                </option>
-                              </select>
-                            {/if}
-                            <div class="flex flex-wrap gap-2">
-                              {#each exportFormats as format}
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  class="border-nogon-indigo text-nogon-indigo hover:bg-nogon-indigo/10 h-7 border-[2px] text-xs"
-                                  disabled={!!exportRequest}
-                                  onclick={() => exportResults(format)}
-                                >
-                                  {format}
-                                </Button>
-                              {/each}
-                            </div>
-                            {#if exportRequest}
-                              <p role="status" class="text-text-brand-muted text-xs">
-                                Preparing export…
-                              </p>
-                            {:else if exportError}
-                              <p role="alert" class="text-nogon-rose text-xs">{exportError}</p>
-                            {/if}
-                          </div>
-                          {#if config.canWrite}
-                            <Separator class="bg-border-brand-muted" />
-                            <div class="space-y-2">
-                              <p
-                                class="font-inter text-nogon-rose flex items-center gap-1.5 text-xs font-semibold"
-                              >
-                                <Trash2 class="size-3" />
-                                Danger Zone
-                              </p>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                class="border-nogon-rose text-nogon-rose hover:bg-nogon-rose/10 h-7 w-full border-[2px] text-xs"
-                                onclick={() => {
-                                  actionsOpen = false;
-                                  showDeleteAllConfirm = true;
-                                }}
-                              >
-                                <Trash2 class="size-3" />
-                                Delete all matching results
-                              </Button>
-                            </div>
-                          {/if}
-                        {/if}
-                        {#if !searchPending && lastResults?.search_duration}
-                          <p class="font-inter text-text-brand-muted text-xs">
-                            Search time: {lastResults.search_duration}
-                          </p>
-                        {/if}
-                      </div>
-                    </Popover.Content>
-                  </Popover.Portal>
-                </Popover.Root>
-              </div>
-            </div>
-
-            {#if isSearchLoading}
-              <SearchLoading />
-            {:else if !searchPending && lastResults?.error}
-              <section class="px-4 py-8 md:px-12">
-                <p role="alert" class="font-inter text-nogon-rose mb-4 break-words">
-                  {lastResults.error}
-                </p>
-                {#if lastResults.query && lastResults.query.text !== query}
-                  <p class="font-inter text-text-brand-muted mb-4 text-sm break-words">
-                    Expanded query: <code class="font-fira">{lastResults.query.text}</code>
-                  </p>
-                {/if}
-                <a href="help" class="font-inter text-nogon-indigo text-sm underline">
-                  Query syntax help
-                </a>
-              </section>
-            {:else if hasResults}
-              {#if lastResults?.query && lastResults.query.text.length > query.length}
-                <p class="font-inter text-text-brand-muted text-sm">
-                  Expanded query: <code
-                    class="font-fira bg-muted-surface text-primary px-1.5 py-0.5 text-xs"
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Content
+                    class="border-brutal-border bg-card-surface w-52 rounded-none border-[3px] p-3 shadow-[4px_4px_0_var(--brutal-shadow)]"
                   >
-                    {lastResults.query.text}
-                  </code>
-                </p>
-              {/if}
-
-              {#if displayResults.length > 0}
-                {#each displayResults as r, i}
-                  {@const state = getResultState(r)}
-                  {@const snippetExpanded = state.snippetExpanded ?? appliedSnippetDefault}
-                  {@const updated = r.updated ?? r.added}
-                  <article
-                    data-result
-                    class="result-card flex w-full scroll-my-[6em] gap-3 transition-colors duration-150"
-                    class:result-card-active={i === highlightIdx}
-                  >
-                    <div class="w-0 min-w-0 flex-1 space-y-0.5">
-                      <div class="flex min-w-0 items-start gap-1.5">
-                        <a
-                          data-result-link={r.url}
-                          href={fileResultUrl(r.url, r.id, r.title || '*title*')}
-                          class="result-title font-outfit line-clamp-3 min-w-0 flex-1 text-xl leading-tight font-semibold hover:underline md:text-2xl"
-                          title={r.title || '*title*'}
-                          aria-busy={!resultLinks.target}
-                          class:cursor-progress={!resultLinks.target}
-                          target={resultLinks.target}
-                          rel="noopener"
-                          onclick={(e) =>
-                            resultLinks.follow(e, () =>
-                              recordResultOpen(r.url, r.title || '*title*'),
-                            )}
-                          onauxclick={(e) => {
-                            if (e.button === 1) recordResultOpen(r.url, r.title || '*title*');
-                          }}
-                        >
-                          <ResultFavicon
-                            favicon={r.favicon}
-                            faviconKey={r.favicon_key}
-                            class="float-left mt-1 mr-1.5"
-                          />
-                          {r.title || '*title*'}
-                        </a>
-                        {#if r.isPinned || r.isHistoryResult}
-                          <span
-                            role="img"
-                            aria-label={r.isPinned ? 'Pinned result' : 'Prioritized for this query'}
-                            title={r.isPinned
-                              ? 'Pinned result'
-                              : 'Prioritized because you opened it for this query. Use the result menu to forget it for this query.'}
-                            class="text-text-brand-muted mt-1 inline-flex h-5 shrink-0 items-center"
-                          >
-                            {#if r.isPinned}
-                              <Pin class="size-3.5" />
-                            {:else}
-                              <History class="size-3.5" />
-                            {/if}
-                          </span>
-                        {/if}
-                      </div>
-                      <div
-                        class="result-meta flex max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
+                    <div class="space-y-1.5">
+                      <p
+                        class="font-inter text-text-brand-muted flex items-center gap-1.5 text-xs font-semibold"
                       >
-                        <div
-                          class="result-url-line flex max-w-full min-w-0 shrink items-center gap-1.5"
-                        >
-                          <span
-                            class="result-url-text font-inter min-w-0 overflow-hidden text-xs text-ellipsis whitespace-nowrap md:text-sm"
-                            title={r.url}
-                          >
-                            {#if r.domain}<span class="result-domain font-bold">
-                                {r.domain}
-                              </span>{/if}<span class="result-path">
-                              {displayResultPath(r.url, r.domain)}
-                            </span>
-                          </span>
-                          {#if updated && updated > 0}
-                            <span
-                              aria-hidden="true"
-                              class="font-inter text-text-brand-muted/60 shrink-0 text-xs md:text-sm"
-                            >
-                              ·
-                            </span>
-                            <time
-                              class="font-inter shrink-0 text-xs whitespace-nowrap md:text-sm"
-                              datetime={new Date(updated * 1000).toISOString()}
-                              title={`updated: ${formatTimestamp(updated)}`}
-                            >
-                              {formatRelativeTime(updated, true)}
-                            </time>
-                          {/if}
-                          {#if previewState.available}
-                            <span
-                              aria-hidden="true"
-                              class="font-inter text-text-brand-muted/60 shrink-0 text-xs md:text-sm"
-                            >
-                              ·
-                            </span>
-                            <Button
-                              data-readable
-                              variant="link"
-                              size="sm"
-                              href={buildPreviewUrl(r.url, r.title || '*title*', undefined, r.id)}
-                              data-document-id={r.id || ''}
-                              class="text-text-brand-muted hover:text-nogon-indigo h-auto shrink-0 cursor-pointer gap-0.5 p-0 text-xs font-medium md:text-sm"
-                              onclick={(e) => {
-                                highlightIdx = i;
-                                openReadable(e, r.url, r.title || '*title*', r.id || '');
-                              }}
-                            >
-                              <Eye class="size-3" /><span>Preview</span>
-                            </Button>
-                          {/if}
-                        </div>
-                        {#if state.displayLabel}
-                          {@const label = state.displayLabel}
-                          <div
-                            class="result-secondary-meta flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
-                          >
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              class="result-label bg-muted-surface/60 text-text-brand-secondary hover:text-nogon-indigo aria-pressed:bg-nogon-indigo/15 aria-pressed:text-nogon-indigo h-auto min-h-6 max-w-full cursor-pointer justify-start gap-1 px-1.5 py-0 text-start text-xs hover:underline"
-                              aria-label={`Filter by label ${label}`}
-                              aria-pressed={activeLabels.has(label)}
-                              title={`Filter by label ${label}`}
-                              onclick={() => toggleQueryToken('label', label)}
-                              onkeydown={(event) => {
-                                if (event.key !== 'Escape') event.stopPropagation();
-                              }}
-                            >
-                              <Tag class="size-3 shrink-0" /><span class="min-w-0">{label}</span>
-                            </Button>
-                          </div>
-                        {/if}
-                      </div>
-                      {#if r.text}
-                        <p
-                          id={`result-snippet-${i}`}
-                          use:measureSnippet={{ state, text: r.text }}
-                          class="result-snippet font-inter text-text-brand-secondary text-sm leading-[1.45] md:text-base"
-                          class:line-clamp-3={!snippetExpanded}
-                        >
-                          {@html r.text}
-                        </p>
-                        {#if state.snippetOverflows}
-                          <Button
-                            variant="link"
-                            size="sm"
-                            class="font-inter text-text-brand-muted hover:text-text-brand h-auto px-0 py-1 text-xs"
-                            aria-expanded={snippetExpanded}
-                            aria-controls={`result-snippet-${i}`}
-                            onclick={() => (state.snippetExpanded = !snippetExpanded)}
+                        <ArrowUpDown class="size-3" />
+                        Sort by
+                      </p>
+                      <div class="flex flex-col gap-1">
+                        {#each sortOptions as { value, label } (value)}
+                          <button
+                            class="font-inter flex cursor-pointer items-center gap-2 rounded-none border-[2px] px-2 py-1 text-xs transition-colors {currentSort ===
+                            value
+                              ? 'border-nogon-indigo bg-nogon-indigo text-background'
+                              : 'border-border-brand-muted text-text-brand-secondary hover:border-nogon-indigo hover:text-nogon-indigo'}"
+                            onclick={() => {
+                              setSort(value);
+                              sortDropdownOpen = false;
+                            }}
                             onkeydown={(event) => {
                               if (event.key !== 'Escape') event.stopPropagation();
                             }}
                           >
-                            {snippetExpanded ? 'Show less' : 'Show more'}
-                          </Button>
+                            {label}
+                            {#if currentSort === value}
+                              <Check class="ml-auto size-3" />
+                            {/if}
+                          </button>
+                        {/each}
+                      </div>
+                    </div>
+                  </DropdownMenu.Content>
+                </DropdownMenu.Root>
+              {/if}
+              {#if config.searchUrl}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  class="font-inter text-text-brand-muted hover:text-nogon-coral min-h-10 gap-1 px-2 text-xs has-[>svg]:px-2"
+                  href={getSearchUrl(config.searchUrl, query)}
+                  aria-label="Search the web"
+                  title="Search the web"
+                  onkeydown={(event) => {
+                    if (event.key !== 'Escape') event.stopPropagation();
+                  }}
+                >
+                  <ExternalLink class="size-3" />
+                  Web
+                </Button>
+              {/if}
+              <Popover.Root bind:open={actionsOpen}>
+                <Popover.Trigger>
+                  {#snippet child({ props })}
+                    <Button
+                      {...props}
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Actions"
+                      title="Actions"
+                      class="font-inter {actionsOpen
+                        ? 'text-nogon-indigo'
+                        : 'text-text-brand-muted hover:text-nogon-indigo'}"
+                    >
+                      <Ellipsis class="size-4" />
+                    </Button>
+                  {/snippet}
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    aria-label="Search actions"
+                    sideOffset={4}
+                    align="end"
+                    class="border-brutal-border bg-card-surface z-50 max-h-(--bits-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-none border-[3px] p-3 shadow-[4px_4px_0_var(--brutal-shadow)]"
+                  >
+                    <div class="space-y-3">
+                      <PreferenceGroup group="search" />
+                      <PreferenceStatus sessionOnly />
+                      <a
+                        href={resolve('/preferences')}
+                        class="font-inter text-nogon-indigo inline-block text-xs font-semibold underline underline-offset-2"
+                      >
+                        My preferences
+                      </a>
+                      <Separator class="bg-border-brand-muted" />
+                      {#if pinPrefix && query.trim()}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          class="font-inter text-text-brand-secondary hover:text-nogon-indigo w-full justify-start text-sm"
+                          onclick={() => {
+                            setSearchPinned(query, !currentSearchPinned);
+                            actionsOpen = false;
+                          }}
+                        >
+                          {#if currentSearchPinned}
+                            <PinOff class="size-4" /> Unpin search
+                          {:else}
+                            <Pin class="size-4" /> Pin search
+                          {/if}
+                        </Button>
+                        <Separator class="bg-border-brand-muted" />
+                      {/if}
+                      {#if hasResults && previewState.isDesktop && !previewState.panelOpen && previewState.available}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          class="font-inter text-text-brand-secondary hover:text-nogon-indigo w-full justify-start gap-2 text-xs"
+                          onclick={() => {
+                            previewState.setPanelOpen(true);
+                            actionsOpen = false;
+                          }}
+                        >
+                          <Eye class="size-3" />
+                          Show preview
+                        </Button>
+                        <Separator class="bg-border-brand-muted" />
+                      {/if}
+                      {#if hasResults}
+                        <div class="space-y-2">
+                          <p
+                            class="font-inter text-text-brand-muted flex items-center gap-1.5 text-xs font-semibold"
+                          >
+                            <Download class="size-3" />
+                            {hasMoreToExport
+                              ? 'Export results'
+                              : `Export ${totalResults} ${totalResults === 1 ? 'result' : 'results'}`}
+                          </p>
+                          {#if hasMoreToExport}
+                            <select
+                              aria-label="Export scope"
+                              bind:value={exportScope}
+                              disabled={!!exportRequest}
+                              class="border-border-brand-muted bg-card-surface text-text-brand w-full rounded border px-2 py-1 text-sm"
+                            >
+                              <option value="loaded">
+                                {totalResults} loaded {totalResults === 1 ? 'result' : 'results'}
+                              </option>
+                              <option value="all">
+                                {exportTotal === undefined
+                                  ? 'All matches'
+                                  : `All ${exportTotal} matches`}
+                              </option>
+                            </select>
+                          {/if}
+                          <div class="flex flex-wrap gap-2">
+                            {#each exportFormats as format}
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                class="border-nogon-indigo text-nogon-indigo hover:bg-nogon-indigo/10 h-7 border-[2px] text-xs"
+                                disabled={!!exportRequest}
+                                onclick={() => exportResults(format)}
+                              >
+                                {format}
+                              </Button>
+                            {/each}
+                          </div>
+                          {#if exportRequest}
+                            <p role="status" class="text-text-brand-muted text-xs">
+                              Preparing export…
+                            </p>
+                          {:else if exportError}
+                            <p role="alert" class="text-nogon-rose text-xs">{exportError}</p>
+                          {/if}
+                        </div>
+                        {#if config.canWrite}
+                          <Separator class="bg-border-brand-muted" />
+                          <div class="space-y-2">
+                            <p
+                              class="font-inter text-nogon-rose flex items-center gap-1.5 text-xs font-semibold"
+                            >
+                              <Trash2 class="size-3" />
+                              Danger Zone
+                            </p>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              class="border-nogon-rose text-nogon-rose hover:bg-nogon-rose/10 h-7 w-full border-[2px] text-xs"
+                              onclick={() => {
+                                actionsOpen = false;
+                                showDeleteAllConfirm = true;
+                              }}
+                            >
+                              <Trash2 class="size-3" />
+                              Delete all matching results
+                            </Button>
+                          </div>
                         {/if}
                       {/if}
+                      {#if !searchPending && lastResults?.search_duration}
+                        <p class="font-inter text-text-brand-muted text-xs">
+                          Search time: {lastResults.search_duration}
+                        </p>
+                      {/if}
                     </div>
-                    <ResultActionsMenu
-                      url={r.url}
-                      title={r.title || '*title*'}
-                      domain={r.domain}
-                      resultState={state}
-                      {query}
-                      pinned={r.isPinned}
-                      historyResult={r.isHistoryResult}
-                      canWrite={config.canWrite}
-                      onForget={() => sendQuery()}
-                      onDelete={!r.id || r.isPinned || !canDeleteByID
-                        ? undefined
-                        : () => requestDelete(r)}
-                      {removeResult}
-                      {removeResultsByDomain}
-                    />
-                  </article>
-                {/each}
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+            </div>
+          </div>
+          <ScrollArea class="results-scroll min-h-0 min-w-0 flex-1 overflow-hidden">
+            <div
+              class="results-list w-full max-w-[70em] space-y-3 overflow-x-hidden px-3 py-2 md:px-6"
+              class:results-list-panel={showPreviewPanel}
+              aria-busy={isSearchLoading}
+            >
+              {#if deleteError}
+                <div
+                  class="border-nogon-rose bg-nogon-rose/10 text-nogon-rose flex items-center justify-between gap-2 border-[2px] px-3 py-2 text-sm"
+                >
+                  <span class="font-inter">{deleteError}</span>
+                  <button
+                    class="shrink-0 cursor-pointer opacity-60 hover:opacity-100"
+                    onclick={() => (deleteError = null)}
+                    aria-label="Dismiss"
+                  >
+                    ✕
+                  </button>
+                </div>
               {/if}
-            {:else if !searchPending && query && lastResults}
-              <section class="px-4 py-12 text-center md:px-12">
-                <p class="font-inter text-text-brand-secondary mb-4">
-                  No results found for "<span class="font-semibold">{query}</span>"
-                </p>
-                <p class="font-inter text-text-brand-muted mb-4 text-sm">
-                  {activeFilterCount > 0
-                    ? 'Try removing filters or changing your search terms.'
-                    : 'Try different search terms or search the web.'}
-                </p>
-                <div class="flex flex-wrap items-center justify-center gap-3">
-                  {#if activeFilterCount > 0}
+              {#if isSearchLoading}
+                <SearchLoading />
+              {:else if !searchPending && lastResults?.error}
+                <section class="px-4 py-8 md:px-12">
+                  <p role="alert" class="font-inter text-nogon-rose mb-4 break-words">
+                    {lastResults.error}
+                  </p>
+                  {#if lastResults.query && lastResults.query.text !== query}
+                    <p class="font-inter text-text-brand-muted mb-4 text-sm break-words">
+                      Expanded query: <code class="font-fira">{lastResults.query.text}</code>
+                    </p>
+                  {/if}
+                  <a href="help" class="font-inter text-nogon-indigo text-sm underline">
+                    Query syntax help
+                  </a>
+                </section>
+              {:else if hasResults}
+                {#if lastResults?.query && lastResults.query.text.length > query.length}
+                  <p class="font-inter text-text-brand-muted text-sm">
+                    Expanded query: <code
+                      class="font-fira bg-muted-surface text-primary px-1.5 py-0.5 text-xs"
+                    >
+                      {lastResults.query.text}
+                    </code>
+                  </p>
+                {/if}
+
+                {#if displayResults.length > 0}
+                  {#each displayResults as r, i}
+                    {@const state = getResultState(r)}
+                    {@const snippetExpanded = state.snippetExpanded ?? appliedSnippetDefault}
+                    {@const updated = r.updated ?? r.added}
+                    <article
+                      data-result
+                      class="result-card flex w-full scroll-my-[6em] gap-3 transition-colors duration-150"
+                      class:result-card-active={i === highlightIdx}
+                    >
+                      <div class="w-0 min-w-0 flex-1 space-y-0.5">
+                        <div class="flex min-w-0 items-start gap-1.5">
+                          <a
+                            data-result-link={r.url}
+                            href={fileResultUrl(r.url, r.id, r.title || '*title*')}
+                            class="result-title font-outfit line-clamp-3 min-w-0 flex-1 text-xl leading-tight font-semibold hover:underline md:text-2xl"
+                            title={r.title || '*title*'}
+                            aria-busy={!resultLinks.target}
+                            class:cursor-progress={!resultLinks.target}
+                            target={resultLinks.target}
+                            rel="noopener"
+                            onclick={(e) =>
+                              resultLinks.follow(e, () =>
+                                recordResultOpen(r.url, r.title || '*title*'),
+                              )}
+                            onauxclick={(e) => {
+                              if (e.button === 1) recordResultOpen(r.url, r.title || '*title*');
+                            }}
+                          >
+                            <ResultFavicon
+                              favicon={r.favicon}
+                              faviconKey={r.favicon_key}
+                              class="float-left mt-1 mr-1.5"
+                            />
+                            {r.title || '*title*'}
+                          </a>
+                          {#if r.isPinned || r.isHistoryResult}
+                            <span
+                              role="img"
+                              aria-label={r.isPinned
+                                ? 'Pinned result'
+                                : 'Prioritized for this query'}
+                              title={r.isPinned
+                                ? 'Pinned result'
+                                : 'Prioritized because you opened it for this query. Use the result menu to forget it for this query.'}
+                              class="text-text-brand-muted mt-1 inline-flex h-5 shrink-0 items-center"
+                            >
+                              {#if r.isPinned}
+                                <Pin class="size-3.5" />
+                              {:else}
+                                <History class="size-3.5" />
+                              {/if}
+                            </span>
+                          {/if}
+                        </div>
+                        <div
+                          class="result-meta flex max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
+                        >
+                          <div
+                            class="result-url-line flex max-w-full min-w-0 shrink items-center gap-1.5"
+                          >
+                            <span
+                              class="result-url-text font-inter min-w-0 overflow-hidden text-xs text-ellipsis whitespace-nowrap md:text-sm"
+                              title={r.url}
+                            >
+                              {#if r.domain}<span class="result-domain font-bold">
+                                  {r.domain}
+                                </span>{/if}<span class="result-path">
+                                {displayResultPath(r.url, r.domain)}
+                              </span>
+                            </span>
+                            {#if updated && updated > 0}
+                              <span
+                                aria-hidden="true"
+                                class="font-inter text-text-brand-muted/60 shrink-0 text-xs md:text-sm"
+                              >
+                                ·
+                              </span>
+                              <time
+                                class="font-inter shrink-0 text-xs whitespace-nowrap md:text-sm"
+                                datetime={new Date(updated * 1000).toISOString()}
+                                title={`updated: ${formatTimestamp(updated)}`}
+                              >
+                                {formatRelativeTime(updated, true)}
+                              </time>
+                            {/if}
+                            {#if previewState.available}
+                              <span
+                                aria-hidden="true"
+                                class="font-inter text-text-brand-muted/60 shrink-0 text-xs md:text-sm"
+                              >
+                                ·
+                              </span>
+                              <Button
+                                data-readable
+                                variant="link"
+                                size="sm"
+                                href={buildPreviewUrl(r.url, r.title || '*title*', undefined, r.id)}
+                                data-document-id={r.id || ''}
+                                class="text-text-brand-muted hover:text-nogon-indigo h-auto shrink-0 cursor-pointer gap-0.5 p-0 text-xs font-medium md:text-sm"
+                                onclick={(e) => {
+                                  highlightIdx = i;
+                                  openReadable(e, r.url, r.title || '*title*', r.id || '');
+                                }}
+                              >
+                                <Eye class="size-3" /><span>Preview</span>
+                              </Button>
+                            {/if}
+                          </div>
+                          {#if state.displayLabel}
+                            {@const label = state.displayLabel}
+                            <div
+                              class="result-secondary-meta flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
+                            >
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                class="result-label bg-muted-surface/60 text-text-brand-secondary hover:text-nogon-indigo aria-pressed:bg-nogon-indigo/15 aria-pressed:text-nogon-indigo h-auto min-h-6 max-w-full cursor-pointer justify-start gap-1 px-1.5 py-0 text-start text-xs hover:underline"
+                                aria-label={`Filter by label ${label}`}
+                                aria-pressed={activeLabels.has(label)}
+                                title={`Filter by label ${label}`}
+                                onclick={() => toggleQueryToken('label', label)}
+                                onkeydown={(event) => {
+                                  if (event.key !== 'Escape') event.stopPropagation();
+                                }}
+                              >
+                                <Tag class="size-3 shrink-0" /><span class="min-w-0">{label}</span>
+                              </Button>
+                            </div>
+                          {/if}
+                        </div>
+                        {#if r.text}
+                          <p
+                            id={`result-snippet-${i}`}
+                            use:measureSnippet={{ state, text: r.text }}
+                            class="result-snippet font-inter text-text-brand-secondary text-sm leading-[1.45] md:text-base"
+                            class:line-clamp-3={!snippetExpanded}
+                          >
+                            {@html r.text}
+                          </p>
+                          {#if state.snippetOverflows}
+                            <Button
+                              variant="link"
+                              size="sm"
+                              class="font-inter text-text-brand-muted hover:text-text-brand h-auto px-0 py-1 text-xs"
+                              aria-expanded={snippetExpanded}
+                              aria-controls={`result-snippet-${i}`}
+                              onclick={() => (state.snippetExpanded = !snippetExpanded)}
+                              onkeydown={(event) => {
+                                if (event.key !== 'Escape') event.stopPropagation();
+                              }}
+                            >
+                              {snippetExpanded ? 'Show less' : 'Show more'}
+                            </Button>
+                          {/if}
+                        {/if}
+                      </div>
+                      <ResultActionsMenu
+                        url={r.url}
+                        title={r.title || '*title*'}
+                        domain={r.domain}
+                        resultState={state}
+                        {query}
+                        pinned={r.isPinned}
+                        historyResult={r.isHistoryResult}
+                        canWrite={config.canWrite}
+                        onForget={() => sendQuery()}
+                        onDelete={!r.id || r.isPinned || !canDeleteByID
+                          ? undefined
+                          : () => requestDelete(r)}
+                        {removeResult}
+                        {removeResultsByDomain}
+                      />
+                    </article>
+                  {/each}
+                {/if}
+              {:else if !searchPending && query && lastResults}
+                <section class="px-4 py-12 text-center md:px-12">
+                  <p class="font-inter text-text-brand-secondary mb-4">
+                    No results found for "<span class="font-semibold">{query}</span>"
+                  </p>
+                  <p class="font-inter text-text-brand-muted mb-4 text-sm">
+                    {activeFilterCount > 0
+                      ? 'Try removing filters or changing your search terms.'
+                      : 'Try different search terms or search the web.'}
+                  </p>
+                  <div class="flex flex-wrap items-center justify-center gap-3">
+                    {#if activeFilterCount > 0}
+                      <Button
+                        variant="outline"
+                        class="border-nogon-indigo text-nogon-indigo font-inter border-2"
+                        onclick={clearFilters}
+                        onkeydown={(event) => {
+                          if (event.key !== 'Escape') event.stopPropagation();
+                        }}
+                      >
+                        Clear filters
+                      </Button>
+                    {/if}
                     <Button
                       variant="outline"
-                      class="border-nogon-indigo text-nogon-indigo font-inter border-2"
-                      onclick={clearFilters}
-                      onkeydown={(event) => {
-                        if (event.key !== 'Escape') event.stopPropagation();
-                      }}
+                      class="border-nogon-coral text-nogon-coral hover:bg-nogon-coral/10 font-inter border-[3px] font-semibold shadow-[3px_3px_0px_var(--nogon-coral)]"
+                      href={getSearchUrl(config.searchUrl, query)}
                     >
-                      Clear filters
+                      <ExternalLink class="size-4" />
+                      Search the web
                     </Button>
-                  {/if}
-                  <Button
-                    variant="outline"
-                    class="border-nogon-coral text-nogon-coral hover:bg-nogon-coral/10 font-inter border-[3px] font-semibold shadow-[3px_3px_0px_var(--nogon-coral)]"
-                    href={getSearchUrl(config.searchUrl, query)}
-                  >
-                    <ExternalLink class="size-4" />
-                    Search the web
-                  </Button>
+                  </div>
+                </section>
+              {/if}
+              {#if !searchPending && hasMore}
+                <div bind:this={sentinelEl} class="flex items-center justify-center py-4">
+                  <span class="font-inter text-text-brand-muted text-sm">Loading more…</span>
                 </div>
-              </section>
-            {/if}
-            {#if !searchPending && hasMore}
-              <div bind:this={sentinelEl} class="flex items-center justify-center py-4">
-                <span class="font-inter text-text-brand-muted text-sm">Loading more…</span>
-              </div>
-            {:else if hasResults}
-              <div bind:this={sentinelEl}></div>
-            {/if}
-          </div>
-        </ScrollArea>
+              {:else if hasResults}
+                <div bind:this={sentinelEl}></div>
+              {/if}
+            </div>
+          </ScrollArea>
+        </div>
       {/if}
 
       <!-- Preview panel: fullscreen (both mobile and desktop) or split-pane (desktop only) -->
@@ -3334,15 +3388,8 @@
     background: var(--card-surface);
   }
 
-  :global(.results-toolbar) {
-    position: sticky;
-    top: 0;
-    z-index: 12;
-    max-width: 100%;
-    overflow: hidden;
+  .results-toolbar {
     border-bottom: 1px solid var(--border-muted-brand);
-    background: color-mix(in srgb, var(--card-surface) 92%, transparent);
-    backdrop-filter: blur(8px);
   }
 
   .result-card {
@@ -3439,10 +3486,6 @@
       0 1px 0 color-mix(in srgb, white 10%, transparent) inset,
       0 0 0 1px color-mix(in srgb, white 3%, transparent),
       3px 3px 0 color-mix(in srgb, var(--nogon-indigo) 16%, var(--brutal-shadow));
-  }
-
-  :global(.dark) .results-toolbar {
-    background: color-mix(in srgb, var(--card-surface) 88%, transparent);
   }
 
   :global(.dark) .result-title {
