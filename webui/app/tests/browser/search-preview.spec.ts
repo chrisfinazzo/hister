@@ -1141,15 +1141,22 @@ test.describe('shared preview navigation', () => {
     await page.reload();
     const group = page.getByRole('region', { name: 'Previews', exact: true });
     await expect(group.getByText('Preview panels are disabled on this instance.')).toBeVisible();
-    const controls = group.getByRole('group', { name: 'Document previews' }).getByRole('checkbox');
-    await expect(controls).toHaveCount(3);
-    for (const control of await controls.all()) await expect(control).toBeDisabled();
+    const controls = group.getByRole('group', { name: 'Document previews' });
+    for (const name of [
+      'Open side panel in Search',
+      'Open side panel in History',
+      'Block remote preview images',
+      'Expand document details',
+    ]) {
+      await expect(controls.getByRole('checkbox', { name, exact: true })).toBeDisabled();
+    }
     for (const source of pages) {
       await page.goto(source.path);
       await expect(page.locator('[data-result]')).toHaveCount(2);
       await page.keyboard.press('v');
       await expect(page).toHaveURL(source.path);
       await expect(page.locator('[data-result]').first()).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
       await expect(page.locator('.preview-panel')).toHaveCount(0);
     }
     await page.goto(previewPath());
@@ -1228,13 +1235,73 @@ test.describe('shared preview navigation', () => {
     await expect(page.locator('[data-result]')).toHaveCount(2);
     await expect(page.locator('.preview-panel')).toHaveCount(0);
     expect(patches).toEqual([{ openSearchPanel: false }]);
-    await page.getByRole('button', { name: 'Actions', exact: true }).click();
-    await page.getByRole('button', { name: 'Show preview', exact: true }).click();
+    const toggle = page.getByRole('button', { name: 'Preview', exact: true });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(toggle.getByText('Off', { exact: true })).toBeVisible();
+    await toggle.focus();
+    await toggle.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(toggle.getByText('On', { exact: true })).toBeVisible();
     await expect(page.locator('.preview-panel')).toBeVisible();
     await expect
       .poll(() => patches)
       .toEqual([{ openSearchPanel: false }, { openSearchPanel: true }]);
+    await toggle.press('Space');
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(toggle.getByText('Off', { exact: true })).toBeVisible();
+    await expect(page.locator('.preview-panel')).toHaveCount(0);
+    await expect
+      .poll(() => patches.map((change) => change.openSearchPanel))
+      .toEqual([false, true, false]);
   });
+});
+
+test('mobile preview returns to the same result and scroll position', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'Mobile previews open fullscreen');
+  const documents = Array.from({ length: 24 }, (_, i) => ({
+    id: `document-${i}`,
+    url: `https://example.com/article-${i}`,
+    title: `Saved article ${i + 1}`,
+    text: 'An indexed article with enough text to identify the result.',
+  }));
+  await page.routeWebSocket('**/search', (socket) => {
+    socket.onMessage((message) => {
+      const { page_key } = JSON.parse(String(message));
+      socket.send(
+        JSON.stringify({
+          documents: page_key === 'next' ? documents.slice(20) : documents.slice(0, 20),
+          total: documents.length,
+          page_key: page_key ? undefined : 'next',
+        }),
+      );
+    });
+  });
+  await page.goto('/?q=article');
+  await page.getByRole('link', { name: 'Saved article 20', exact: true }).scrollIntoViewIfNeeded();
+  const result = page.getByRole('article').filter({
+    has: page.getByRole('link', { name: 'Saved article 23', exact: true }),
+  });
+  const open = result.getByRole('link', { name: 'Preview', exact: true });
+  await open.scrollIntoViewIfNeeded();
+  const originalY = (await open.boundingBox())!.y;
+  for (const dismiss of ['close', 'back']) {
+    await open.tap();
+    await expect(page).toHaveURL(/\/preview\?.*document_id=document-22/);
+    if (dismiss === 'close') {
+      await page.getByRole('button', { name: 'Close preview', exact: true }).click();
+    } else {
+      await page.goBack();
+    }
+    await expect(page).toHaveURL('/?q=article');
+    await expect(open).toBeFocused();
+    await expect
+      .poll(async () => Math.abs((await open.boundingBox())!.y - originalY))
+      .toBeLessThan(2);
+  }
 });
 
 test('the result count stays in view while scrolling search results', async ({ page }) => {
@@ -1379,15 +1446,6 @@ test('the compact toolbar keeps filters and sorting visible and secondary action
   await expect(panel.getByRole('button', { name: 'JSON', exact: true })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Delete all matching results' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  if (!isMobile) {
-    await page.setViewportSize({ width: 1280, height: 812 });
-    await page.getByRole('button', { name: 'Close preview', exact: true }).click();
-    await expect(toolbar.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
-    await actions.click();
-    await panel.getByRole('button', { name: 'Show preview', exact: true }).click();
-    await expect(panel).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Close preview', exact: true })).toBeVisible();
-  }
   await input.fill('missing');
   await expect(page.getByText('No results found for', { exact: false })).toBeVisible();
   await expect(webSearch).toBeVisible();

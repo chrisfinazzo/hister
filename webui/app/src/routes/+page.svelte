@@ -93,6 +93,7 @@
     Pencil,
     Globe,
     Eye,
+    EyeOff,
     Trash2,
     Tag,
     Download,
@@ -220,11 +221,23 @@
     preferences.sessionStatus !== 'loading' && suggestionsPreference.value,
   );
 
+  let resultsViewport: HTMLElement | null = $state(null);
+  let previewReturn: { query: string; scrollTop: number; result: DisplayResult } | undefined;
   const previewState = new PreviewState({
     panelPreference: 'openSearchPanel',
-    onReturn: pushSearchHistory,
+    onReturn: () => {
+      pushSearchHistory();
+      void restorePreviewPosition();
+    },
     replaceWithResults: replaceSearchHistory,
-    beforeOpen: () => debouncedURLUpdate.flush(),
+    beforeOpen: () => {
+      debouncedURLUpdate.flush();
+      const result = displayResults[highlightIdx];
+      previewReturn =
+        !previewState.isDesktop && resultsViewport && result
+          ? { query, scrollTop: resultsViewport.scrollTop, result }
+          : undefined;
+    },
   });
 
   let resultsShown = $state(false);
@@ -931,14 +944,45 @@
 
   function handlePopState(event: PopStateEvent) {
     debouncedURLUpdate.cancel();
+    const wasFullscreen = previewState.fullscreen;
     if (previewState.restore(event)) return;
     previewState.withSkipUrl(() => {
       const params = new URLSearchParams(window.location.search);
       query = queryFromSearchParams(params);
       lastPushedEmpty = !query;
-      if (query && connected) sendQuery();
+      // Returning to the same search can reuse loaded pages and preserve the selected result.
+      if (wasFullscreen && previewReturnForCurrentResult()) void restorePreviewPosition();
+      else if (query && connected) sendQuery();
       if (!query) lastResults = null;
     });
+  }
+
+  function previewReturnForCurrentResult() {
+    if (
+      previewReturn?.query === query &&
+      previewReturn.result.url === previewState.url &&
+      (previewReturn.result.id || '') === previewState.documentId
+    ) {
+      return previewReturn;
+    }
+  }
+
+  async function restorePreviewPosition() {
+    const saved = previewReturnForCurrentResult();
+    if (!saved) return;
+    await tick();
+    if (previewState.fullscreen || query !== saved.query || !resultsViewport) return;
+
+    const key = resultKey(saved.result);
+    const index = displayResults.findIndex((result) => resultKey(result) === key);
+    resultsViewport.scrollTop = saved.scrollTop;
+    if (index >= 0) {
+      highlightIdx = index;
+      resultsViewport
+        .querySelectorAll('[data-result]')
+        [index]?.querySelector<HTMLElement>('[data-readable]')
+        ?.focus({ preventScroll: true });
+    }
   }
 
   function renderResults(event: MessageEvent, request: WebSocketRequest) {
@@ -1047,10 +1091,14 @@
 
   const resultStates = new Map<string, ResultState>();
 
-  function getResultState(result: DisplayResult): ResultState {
+  function resultKey(result: DisplayResult): string {
     // A global document's ID can equal the URL of a history entry.
     const source = result.isHistoryResult ? 'history' : 'document';
-    const key = `${source}:${result.id || result.url}`;
+    return `${source}:${result.id || result.url}`;
+  }
+
+  function getResultState(result: DisplayResult): ResultState {
+    const key = resultKey(result);
     let state = resultStates.get(key);
     if (!state) {
       state = new ResultState(result.label);
@@ -2394,6 +2442,28 @@
                   Web
                 </Button>
               {/if}
+              {#if hasResults && previewState.isDesktop && previewState.available}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  class="font-inter text-text-brand-muted hover:text-nogon-indigo aria-pressed:bg-nogon-indigo/10 aria-pressed:text-nogon-indigo min-h-10 gap-1 px-2 text-xs has-[>svg]:px-2"
+                  aria-pressed={previewState.panelOpen}
+                  onclick={() => previewState.setPanelOpen(!previewState.panelOpen)}
+                  onkeydown={(event) => {
+                    if (event.key !== 'Escape') event.stopPropagation();
+                  }}
+                >
+                  {#if previewState.panelOpen}
+                    <Eye class="size-3" aria-hidden="true" />
+                  {:else}
+                    <EyeOff class="size-3" aria-hidden="true" />
+                  {/if}
+                  Preview
+                  <span class="min-w-5 font-semibold" aria-hidden="true">
+                    {previewState.panelOpen ? 'On' : 'Off'}
+                  </span>
+                </Button>
+              {/if}
               <Popover.Root bind:open={actionsOpen}>
                 <Popover.Trigger>
                   {#snippet child({ props })}
@@ -2443,21 +2513,6 @@
                           {:else}
                             <Pin class="size-4" /> Pin search
                           {/if}
-                        </Button>
-                        <Separator class="bg-border-brand-muted" />
-                      {/if}
-                      {#if hasResults && previewState.isDesktop && !previewState.panelOpen && previewState.available}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          class="font-inter text-text-brand-secondary hover:text-nogon-indigo w-full justify-start gap-2 text-xs"
-                          onclick={() => {
-                            previewState.setPanelOpen(true);
-                            actionsOpen = false;
-                          }}
-                        >
-                          <Eye class="size-3" />
-                          Show preview
                         </Button>
                         <Separator class="bg-border-brand-muted" />
                       {/if}
@@ -2544,7 +2599,10 @@
               </Popover.Root>
             </div>
           </div>
-          <ScrollArea class="results-scroll min-h-0 min-w-0 flex-1 overflow-hidden">
+          <ScrollArea
+            bind:viewportRef={resultsViewport}
+            class="results-scroll min-h-0 min-w-0 flex-1 overflow-hidden"
+          >
             <div
               class="results-list w-full max-w-[70em] space-y-3 overflow-x-hidden px-3 py-2 md:px-6"
               class:results-list-panel={showPreviewPanel}
