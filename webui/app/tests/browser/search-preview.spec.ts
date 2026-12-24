@@ -2214,6 +2214,15 @@ test('a delayed preview failure does not replace a newly selected document', asy
   await expect(page.getByText('Saved article content', { exact: true })).toBeVisible();
 });
 
+test('the About page explains what versioning rules do', async ({ page }) => {
+  await mockAPI(page);
+  await page.goto('/about');
+  const rules = page.getByRole('listitem').filter({
+    has: page.getByRole('heading', { name: 'Configure indexing rules' }),
+  });
+  await expect(rules).toContainText(/Versioning rules keep previous versions/);
+});
+
 for (const title of [undefined, 'Nogon', 'Hister', 'My archive', '']) {
   test(`branding preserves configured title ${JSON.stringify(title)}`, async ({ page }) => {
     await mockAPI(page, { config: { title } });

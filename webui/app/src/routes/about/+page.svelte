@@ -239,7 +239,8 @@
           <h3 class="card-title">Configure indexing rules</h3>
           <p class="card-copy">
             Allow and skip rules control which URLs are indexed. Priority rules boost matching
-            results. Aliases expand frequently used query terms.
+            results. Versioning rules keep previous versions when matching pages change and are
+            indexed again. Aliases expand frequently used query terms.
           </p>
           <p class="card-copy mt-4">
             Changing allow or skip rules does not immediately remove existing documents.
