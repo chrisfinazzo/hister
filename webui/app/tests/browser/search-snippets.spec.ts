@@ -40,6 +40,30 @@ async function expectClipped(snippet: Locator, clipped: boolean) {
   }
 }
 
+test('mobile snippets use the width beneath the result actions button', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'Only the mobile layout places snippets below the actions button');
+  await mockSnippets(page, [longText]);
+  await page.goto('/?q=needle');
+  const row = page.getByRole('article');
+  const snippet = row.locator('.result-snippet');
+  const actions = row.getByRole('button', { name: 'Actions for Article 1' });
+  await expect(snippet).toBeVisible();
+  for (const width of [375, 320]) {
+    await page.setViewportSize({ width, height: 812 });
+    await expect(async () => {
+      const text = (await snippet.boundingBox())!;
+      const button = (await actions.boundingBox())!;
+      expect(text.y).toBeGreaterThanOrEqual(button.y + button.height - 1);
+      expect(text.x + text.width).toBeGreaterThanOrEqual(button.x + button.width - 1);
+    }).toPass({ timeout: 5000 });
+  }
+  await actions.tap();
+  await expect(page.getByRole('dialog', { name: 'Result actions' })).toBeVisible();
+});
+
 test('long snippets expand individually with keyboard access and preserve their highlights', async ({
   page,
 }) => {

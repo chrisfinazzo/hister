@@ -2598,10 +2598,10 @@
                     {@const updated = r.updated ?? r.added}
                     <article
                       data-result
-                      class="result-card flex w-full scroll-my-[6em] gap-3 transition-colors duration-150"
+                      class="result-card grid w-full scroll-my-[6em] grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 transition-colors duration-150"
                       class:result-card-active={i === highlightIdx}
                     >
-                      <div class="w-0 min-w-0 flex-1 space-y-0.5">
+                      <div class="min-w-0 space-y-0.5">
                         <div class="flex min-w-0 items-start gap-1.5">
                           <a
                             data-result-link={r.url}
@@ -2722,7 +2722,11 @@
                             </div>
                           {/if}
                         </div>
-                        {#if r.text}
+                      </div>
+                      {#if r.text}
+                        <div
+                          class="col-span-2 col-start-1 row-start-2 mt-0.5 min-w-0 md:col-span-1"
+                        >
                           <p
                             id={`result-snippet-${i}`}
                             use:measureSnippet={{ state, text: r.text }}
@@ -2746,24 +2750,26 @@
                               {snippetExpanded ? 'Show less' : 'Show more'}
                             </Button>
                           {/if}
-                        {/if}
+                        </div>
+                      {/if}
+                      <div class="col-start-2 row-start-1">
+                        <ResultActionsMenu
+                          url={r.url}
+                          title={r.title || '*title*'}
+                          domain={r.domain}
+                          resultState={state}
+                          {query}
+                          pinned={r.isPinned}
+                          historyResult={r.isHistoryResult}
+                          canWrite={config.canWrite}
+                          onForget={() => sendQuery()}
+                          onDelete={!r.id || r.isPinned || !canDeleteByID
+                            ? undefined
+                            : () => requestDelete(r)}
+                          {removeResult}
+                          {removeResultsByDomain}
+                        />
                       </div>
-                      <ResultActionsMenu
-                        url={r.url}
-                        title={r.title || '*title*'}
-                        domain={r.domain}
-                        resultState={state}
-                        {query}
-                        pinned={r.isPinned}
-                        historyResult={r.isHistoryResult}
-                        canWrite={config.canWrite}
-                        onForget={() => sendQuery()}
-                        onDelete={!r.id || r.isPinned || !canDeleteByID
-                          ? undefined
-                          : () => requestDelete(r)}
-                        {removeResult}
-                        {removeResultsByDomain}
-                      />
                     </article>
                   {/each}
                 {/if}
