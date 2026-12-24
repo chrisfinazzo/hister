@@ -538,6 +538,28 @@
   <!-- Section Header -->
   <div class="flex flex-col gap-4">
     <PageHeader color="nogon-coral" size="lg" class="uppercase">Rules &amp; Aliases</PageHeader>
+    {#if !loading}
+      <nav class="flex flex-wrap gap-2 lg:hidden" aria-label="Rules sections">
+        <Button
+          href="#indexing-rules"
+          variant="outline"
+          size="sm"
+          class="border-border-brand-muted bg-card-surface min-h-11 border-2"
+        >
+          <Shield class="text-nogon-coral size-4" aria-hidden="true" />
+          Indexing rules
+        </Button>
+        <Button
+          href="#search-aliases"
+          variant="outline"
+          size="sm"
+          class="border-border-brand-muted bg-card-surface min-h-11 border-2"
+        >
+          <Link2 class="text-nogon-indigo size-4" aria-hidden="true" />
+          Search aliases
+        </Button>
+      </nav>
+    {/if}
   </div>
 
   {#if message}
@@ -669,17 +691,24 @@
   {:else}
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
       <!-- Search Aliases Card -->
-      <Card.Root id="search-aliases" class="scroll-mt-6">
+      <Card.Root
+        id="search-aliases"
+        class="scroll-mt-6"
+        role="region"
+        aria-labelledby="search-aliases-heading"
+        tabindex={-1}
+      >
         <Card.Header color="nogon-indigo">
           <div class="flex h-12 w-12 shrink-0 items-center justify-center bg-white/20">
             <Link2 class="size-6 text-white" />
           </div>
           <div class="flex flex-col gap-1">
-            <Card.Title
-              class="font-space text-xl font-extrabold tracking-[1px] text-white uppercase"
+            <h2
+              id="search-aliases-heading"
+              class="font-space text-xl leading-none font-extrabold tracking-[1px] text-white uppercase"
             >
               Search aliases
-            </Card.Title>
+            </h2>
             <Card.Description class="font-inter text-sm text-white/80">
               {Object.keys(rules.aliases).length} aliases configured
             </Card.Description>
@@ -836,17 +865,24 @@
       </Card.Root>
 
       <!-- Indexing Rules Card -->
-      <Card.Root id="indexing-rules" class="scroll-mt-6">
+      <Card.Root
+        id="indexing-rules"
+        class="scroll-mt-6"
+        role="region"
+        aria-labelledby="indexing-rules-heading"
+        tabindex={-1}
+      >
         <Card.Header color="nogon-coral">
           <div class="flex h-12 w-12 shrink-0 items-center justify-center bg-white/20">
             <Shield class="size-6 text-white" />
           </div>
           <div class="flex flex-col gap-1">
-            <Card.Title
-              class="font-space text-xl font-extrabold tracking-[1px] text-white uppercase"
+            <h2
+              id="indexing-rules-heading"
+              class="font-space text-xl leading-none font-extrabold tracking-[1px] text-white uppercase"
             >
               Indexing rules
-            </Card.Title>
+            </h2>
             <Card.Description class="font-inter text-sm text-white/80">
               {ruleRows.length} rules configured. Choose what to match and which action to apply.
             </Card.Description>

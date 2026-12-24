@@ -1018,6 +1018,33 @@ test('the mobile pin editor submits its query with Enter and reports server fail
   );
 });
 
+test('mobile Rules links jump to indexing rules and search aliases', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'The section links are for the stacked layout');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await mockAPI(page);
+  await page.goto('/rules');
+  const nav = page.getByRole('navigation', { name: 'Rules sections' });
+  await expect(nav).toBeInViewport({ ratio: 1 });
+  const indexing = page.getByRole('region', { name: 'Indexing rules', exact: true });
+  const aliases = page.getByRole('region', { name: 'Search aliases', exact: true });
+  const keyword = page.getByPlaceholder('keyword...', { exact: true });
+  await keyword.fill('docs');
+
+  await nav.getByRole('link', { name: 'Indexing rules', exact: true }).press('Enter');
+  await expect(page).toHaveURL('/rules#indexing-rules');
+  await expect(indexing.getByRole('heading', { name: 'Indexing rules' })).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(indexing).toBeFocused();
+
+  await nav.getByRole('link', { name: 'Search aliases', exact: true }).tap();
+  await expect(page).toHaveURL('/rules#search-aliases');
+  await expect(aliases.getByRole('heading', { name: 'Search aliases' })).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(keyword).toHaveValue('docs');
+});
+
 for (const confirm of [false, true]) {
   test(`skip rules ${confirm ? 'delete matches only after confirmation' : 'keep documents when deletion is canceled'}`, async ({
     page,
