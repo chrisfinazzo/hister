@@ -3,6 +3,8 @@
 package cmd
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -170,6 +172,11 @@ func TestSetupChecksAuthenticatedAccessAtSharedBrowserURL(t *testing.T) {
 	if requests != 3 || strings.Contains(out, "private-setup-token") {
 		t.Errorf("unexpected access check, %d requests: %s", requests, out)
 	}
+	for _, want := range []string{"Authenticate with Browser Session", "personal access token", "Keep Submit as public documents off", "First search pending"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("setup did not explain %q for the shared installation: %s", want, out)
+		}
+	}
 	if raw, err := os.ReadFile(filename); err != nil || string(raw) != yaml {
 		t.Fatalf("setup changed the existing config: %v", err)
 	}
@@ -217,6 +224,134 @@ func TestSetupSeparatesReachabilityFromSignIn(t *testing.T) {
 			}
 			if requests != tc.requests || strings.Contains(out, "private-setup-token") || strings.Contains(out, "Administrator access verified") {
 				t.Errorf("unexpected access result after %d requests: %s", requests, out)
+			}
+		})
+	}
+}
+
+func TestSetupGuidesFirstSearchAfterAccessCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, input             string
+		check, retry, confirmed bool
+	}{
+		{name: "skipped access check", input: "\n"},
+		{name: "reachable server only", input: "yes\n", check: true},
+		{name: "skipped search", input: "yes\nskip\n", check: true},
+		{name: "unfinished confirmation", input: "yes\nyes", check: true},
+		{name: "search confirmed after retry", input: "yes\nretry\nyes\n", check: true, retry: true, confirmed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setupTestHome(t)
+			const baseURL = "http://127.0.0.1:4433/library"
+			writeSetupTestFile(t, filepath.Join(dir, "config.yml"), "server:\n  base_url: "+baseURL+"\n")
+			transport := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = transport })
+			var requests int
+			http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				requests++
+				if r.Method != http.MethodGet || r.URL.String() != baseURL+"/api/config" {
+					t.Errorf("unexpected request during setup: %s %s", r.Method, r.URL)
+				}
+				return setupConfigResponse(`{"authMode":"none"}`), nil
+			})
+			out, err := executeSetup(t, strings.NewReader(tc.input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.check != (requests == 1) || requests > 1 {
+				t.Errorf("unexpected number of connection requests: %d", requests)
+			}
+			if tc.check {
+				for _, want := range []string{"Nogon server is reachable", "https://nogon.eu/docs/browser-extension", "rendered page", "Automatic indexing", "Index this page now", "Add a page", baseURL + "/add", "title or text", "matching URL"} {
+					if !strings.Contains(out, want) {
+						t.Errorf("setup did not explain %q: %s", want, out)
+					}
+				}
+				privacyNote, _, _ := strings.Cut(out, "Index this page now")
+				if !strings.Contains(privacyNote, "content visible while signed in") || !strings.Contains(privacyNote, "Turn off Automatic indexing") {
+					t.Errorf("setup prompted capture before explaining privacy controls: %s", out)
+				}
+			}
+			if strings.Contains(out, "First search confirmed") != tc.confirmed || strings.Contains(out, "First search pending") == tc.confirmed {
+				t.Errorf("setup reported the wrong first search status: %s", out)
+			}
+			if strings.Contains(out, "If the page was skipped") != tc.retry {
+				t.Errorf("setup gave unexpected retry guidance: %s", out)
+			}
+		})
+	}
+}
+
+func TestSetupSemanticProbeUsesOnlyConsentedSample(t *testing.T) {
+	for _, tc := range []struct {
+		name, inputs, outcome, response string
+		status                          int
+		request                         bool
+	}{
+		{name: "skipped step", inputs: "\n", outcome: "Semantic search is disabled"},
+		{name: "declined request", inputs: "no\nno\n", outcome: "Embedding probe skipped"},
+		{name: "matched dimensions", inputs: "yes\nyes\n", outcome: "Embedding probe passed with 3 dimensions", response: `{"data":[{"embedding":[1,2,3]}]}`, status: http.StatusOK, request: true},
+		{name: "wrong dimensions", inputs: "yes\nyes\n", outcome: "expected 3, got 2", response: `{"data":[{"embedding":[1,2]}]}`, status: http.StatusOK, request: true},
+		{name: "unauthorized", inputs: "yes\nyes\n", outcome: "Embedding service rejected authentication", response: "private-probe-key", status: http.StatusUnauthorized, request: true},
+		{name: "timeout", inputs: "yes\nyes\n", outcome: "Embedding probe timed out", request: true},
+		{name: "redirect", inputs: "yes\nyes\n", outcome: "HTTP 307", response: "private-probe-key", status: http.StatusTemporaryRedirect, request: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setupTestHome(t)
+			const serverURL = "http://127.0.0.1:4433"
+			const endpoint = "https://embeddings.example.test/v1/embeddings"
+			const original = "semantic_search:\n  embedding_model: previous-model\n"
+			filename := filepath.Join(dir, "config.yml")
+			writeSetupTestFile(t, filename, original)
+			transport, passwordPrompt := http.DefaultTransport, promptPassword
+			t.Cleanup(func() { http.DefaultTransport, promptPassword = transport, passwordPrompt })
+			var requested, prompted bool
+			promptPassword = func(string) (string, error) {
+				prompted = true
+				return "private-probe-key", nil
+			}
+			http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet && r.URL.String() == serverURL+"/api/config" {
+					return setupConfigResponse(`{"authMode":"none"}`), nil
+				}
+				if r.Method != http.MethodPost || r.URL.String() != endpoint || !tc.request {
+					t.Errorf("unexpected request after first search: %s %s", r.Method, r.URL)
+					return nil, errors.New("unexpected request")
+				}
+				requested = true
+				if r.Header.Get("Authorization") != "Bearer private-probe-key" {
+					t.Error("probe did not use the explicitly entered credential")
+				}
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(payload, map[string]any{"input": "Nogon embedding connection test.", "model": "probe-model", "dimensions": float64(3)}) {
+					t.Errorf("unexpected probe payload: %v", payload)
+				}
+				if tc.status == 0 {
+					return nil, context.DeadlineExceeded
+				}
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.response)), Header: http.Header{"Location": {"https://other.example.test/"}}}, nil
+			})
+
+			input := "yes\nyes\n"
+			if tc.name != "skipped step" {
+				input += "yes\n" + endpoint + "\nprobe-model\n3\n"
+			}
+			out, err := executeSetup(t, strings.NewReader(input+tc.inputs))
+			if err != nil || requested != tc.request || prompted != tc.request || !strings.Contains(out, tc.outcome) || strings.Contains(out, "private-probe-key") {
+				t.Fatalf("unexpected probe result, requested %t, key prompted %t: %v\n%s", requested, prompted, err, out)
+			}
+			if tc.request && tc.status == http.StatusOK && tc.name == "matched dimensions" {
+				for _, want := range []string{"Instance settings", "Save and apply", "semantic_search.embedding_model", "main configuration", "nogon reindex", "Use semantic search"} {
+					if !strings.Contains(out, want) {
+						t.Errorf("successful probe omitted %q: %s", want, out)
+					}
+				}
+			}
+			if raw, err := os.ReadFile(filename); err != nil || string(raw) != original {
+				t.Fatalf("probe changed configuration: %v", err)
 			}
 		})
 	}
