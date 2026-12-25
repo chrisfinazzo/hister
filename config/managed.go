@@ -231,7 +231,7 @@ func (inputs *configInputs) loadManaged(directory string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read managed configuration %s: %w", name, err)
+		return fmt.Errorf("read managed configuration %q: %w; check app.directory or NOGON_DATA_DIR", name, err)
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("managed configuration %s must be a regular file", name)

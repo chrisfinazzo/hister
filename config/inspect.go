@@ -58,7 +58,14 @@ func LoadForInspection(filename string, explicit bool, overrides ...Override) (*
 	return c, name, err
 }
 
-// loadSelected composes a detached candidate without discovery or runtime IO.
+// LoadDraftForInspection composes the proposed main YAML with the normal
+// configuration sources without creating or replacing the main file. The caller
+// supplies the selected filename and validates the result before saving it.
+func LoadDraftForInspection(name string, raw []byte, overrides ...Override) (*Config, error) {
+	return composeInspectionConfig(name, raw, true, overrides...)
+}
+
+// loadSelected composes a detached candidate without main config path discovery or runtime initialization.
 // An empty name deliberately retains the absence of a main configuration file.
 func loadSelected(name string, strict bool, overrides ...Override) (*Config, error) {
 	var raw []byte
@@ -69,6 +76,10 @@ func loadSelected(name string, strict bool, overrides ...Override) (*Config, err
 			return nil, fmt.Errorf("read config file: %w", err)
 		}
 	}
+	return composeInspectionConfig(name, raw, strict, overrides...)
+}
+
+func composeInspectionConfig(name string, raw []byte, strict bool, overrides ...Override) (*Config, error) {
 	inputs, err := loadInputs(raw, name)
 	if err != nil {
 		return nil, err

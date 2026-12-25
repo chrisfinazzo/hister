@@ -205,5 +205,8 @@ func writeDefaultConfigFile(filename string, content []byte) error {
 		return err
 	}
 	_, writeErr := f.Write(content)
-	return errors.Join(writeErr, f.Close())
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return errors.Join(err, os.Remove(filename))
+	}
+	return nil
 }
