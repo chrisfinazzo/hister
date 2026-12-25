@@ -68,8 +68,10 @@ CLI file imports extract content on the computer running the command and send pr
 		if err := showSetupConfig(out, c, selected); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(out, "Using the existing installation.")
-		return err
+		if _, err := fmt.Fprintln(out, "Using the existing installation."); err != nil {
+			return err
+		}
+		return showSetupStartup(out, c, selected)
 	}
 
 	destination, err := filepath.Abs(filename)
@@ -132,8 +134,10 @@ CLI file imports extract content on the computer running the command and send pr
 			if err := saveSetupConfig(destination, explicit, draft, raw); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintln(out, "Config file created. Use the config path above with --config for later commands.")
-			return err
+			if _, err := fmt.Fprintln(out, "Config file created."); err != nil {
+				return err
+			}
+			return showSetupStartup(out, draft, destination)
 		}
 		if _, err := fmt.Fprintln(out, "Enter yes or no."); err != nil {
 			return err
@@ -200,6 +204,35 @@ Browser URL: %s
 
 `, configSourceLabel(filename), c.App.Directory, backend, c.BaseURL(""))
 	return err
+}
+
+func showSetupStartup(out io.Writer, c *config.Config, filename string) error {
+	if filename != "" {
+		startup := "Run nogon listen from this directory."
+		discovered, _ := config.ResolvePath(defaultConfigFilename, false)
+		const explicitStartup = "Run nogon listen --config followed by the config path shown above."
+		if discovered != filename {
+			startup = "This file needs an explicit path because of the default config search. " + explicitStartup
+		} else if name, explicit := configEnvironmentSource(); explicit {
+			selected, _ := config.ResolvePath(name, true)
+			if selected != filename {
+				startup = "A config environment variable changes the selected file. " + explicitStartup
+			}
+		}
+		if _, err := fmt.Fprintln(out, startup); err != nil {
+			return err
+		}
+	}
+	source := c.Source("app.directory")
+	switch source.Kind {
+	case "file":
+		_, err := fmt.Fprintln(out, "Nogon loads the selected data directory from this config.")
+		return err
+	case "environment":
+		_, err := fmt.Fprintf(out, "Keep %s set when starting Nogon to use this data directory.\n", source.Name)
+		return err
+	}
+	return nil
 }
 
 func setupAnswer(in *bufio.Reader, out io.Writer, prompt string) (string, error) {

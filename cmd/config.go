@@ -21,7 +21,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const configPathAnnotation = "nogon_config_path"
+const (
+	configPathAnnotation  = "nogon_config_path"
+	defaultConfigFilename = "config.yml"
+)
 
 func bindConfigFlag(flags *pflag.FlagSet, name, path string) {
 	flag := flags.Lookup(name)
@@ -126,13 +129,17 @@ func inspectionConfigSource() (string, bool) {
 	if rootCmd.PersistentFlags().Changed("config") {
 		return cfgFile, true
 	}
+	return configEnvironmentSource()
+}
+
+func configEnvironmentSource() (string, bool) {
 	if name, ok := os.LookupEnv("NOGON_CONFIG"); ok {
 		return name, true
 	}
 	if name := os.Getenv("HISTER_CONFIG"); name != "" {
 		return name, true
 	}
-	return cfgFile, false
+	return defaultConfigFilename, false
 }
 
 func configSourceLabel(name string) string {

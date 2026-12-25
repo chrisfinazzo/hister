@@ -60,7 +60,7 @@ func TestSetupSavesReviewedStorageChoice(t *testing.T) {
 			t.Errorf("setup did not explain %q before asking to save: %s", detail, out)
 		}
 	}
-	if !strings.Contains(out, "Config file created") || !strings.Contains(out, "--config") {
+	if !strings.Contains(out, "Config file created") || !strings.Contains(out, "default config search") || !strings.Contains(out, "nogon listen --config") {
 		t.Errorf("setup did not report how to use the new config: %s", out)
 	}
 	raw, err := os.ReadFile(filename)
@@ -89,6 +89,35 @@ func TestSetupSavesReviewedStorageChoice(t *testing.T) {
 	entries, err = os.ReadDir(filepath.Dir(filename))
 	if err != nil || len(entries) != 1 || entries[0].Name() != "nogon.yml" {
 		t.Fatalf("setup created unexpected files next to config: %v, %v", entries, err)
+	}
+}
+
+func TestSetupStartupWithDiscoveredConfigAndCustomStorage(t *testing.T) {
+	for _, scenario := range []string{"working directory", "user config directory", "environment selects a different file"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir := setupTestHome(t)
+			filename := filepath.Join(dir, "config.yml")
+			if scenario == "user config directory" {
+				filename = filepath.Join(dir, "nogon", "config.yml")
+			}
+			overridden := scenario == "environment selects a different file"
+			if overridden {
+				other := filepath.Join(dir, "other.yml")
+				writeSetupTestFile(t, other, "{}\n")
+				t.Setenv("NOGON_CONFIG", other)
+			}
+			data := filepath.Join(dir, "Search data")
+			out, err := executeSetup(t, strings.NewReader(data+"\nyes\n"), "--config", filename)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out, "nogon listen") || !strings.Contains(out, "loads the selected data directory from this config") {
+				t.Errorf("setup did not explain startup with the discovered config: %s", out)
+			}
+			if strings.Contains(out, "nogon listen --config") != overridden {
+				t.Errorf("setup gave the wrong config argument guidance: %s", out)
+			}
+		})
 	}
 }
 
@@ -195,6 +224,9 @@ func TestSetupReportsStorageFromOverridingEnvironment(t *testing.T) {
 	out, err := executeSetup(t, strings.NewReader("yes\n"))
 	if err != nil || !strings.Contains(out, "NOGON_DATA_DIR") || !strings.Contains(out, "selected-location") || strings.Contains(out, "legacy-location") {
 		t.Fatalf("setup = %v, output = %q, want Nogon environment override", err, out)
+	}
+	if !strings.Contains(out, "Keep NOGON_DATA_DIR set when starting Nogon") {
+		t.Errorf("setup did not explain how to retain the selected storage at startup: %s", out)
 	}
 	if raw, err := os.ReadFile(filepath.Join(dir, "config.yml")); err != nil || string(raw) != "{}\n" {
 		t.Fatalf("setup persisted an environment override: %q, %v", raw, err)

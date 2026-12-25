@@ -244,7 +244,7 @@ func parseDateRangeFlags(cmd *cobra.Command) (dateRangeFlags, error) {
 
 func init() {
 	dcfg := config.CreateDefaultConfig()
-	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "config.yml", "config file (searches ./config.yml, then Nogon and legacy Hister locations)")
+	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", defaultConfigFilename, "config file (searches ./config.yml, then Nogon and legacy Hister locations)")
 	rootCmd.PersistentFlags().StringP("log-level", "l", "info", "set log level (possible options: error, warning, info, debug, trace)")
 	bindConfigFlag(rootCmd.PersistentFlags(), "log-level", "app.log_level")
 	rootCmd.PersistentFlags().StringP("search-url", "s", dcfg.App.SearchURL, "set default search engine url")
