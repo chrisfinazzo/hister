@@ -69,6 +69,8 @@ type PreviewResponse struct {
 type ServerConfig struct {
 	AuthMode             string  `json:"authMode"`
 	Authenticated        bool    `json:"authenticated"`
+	CanConfigure         bool    `json:"canConfigure"`
+	Public               bool    `json:"public"`
 	DiagnosticsAvailable bool    `json:"diagnosticsAvailable"`
 	SemanticEnabled      bool    `json:"semanticEnabled"`
 	SemanticWeight       float64 `json:"semanticWeight"`

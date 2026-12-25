@@ -4,13 +4,20 @@ package cmd
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/asciimoo/nogon/client"
 	"github.com/asciimoo/nogon/config"
 	"github.com/asciimoo/nogon/files"
 
@@ -33,19 +40,16 @@ func runSetup(cmd *cobra.Command, _ []string) error {
 	if input, ok := in.(*os.File); ok && !term.IsTerminal(input.Fd()) {
 		return errors.New("setup requires an interactive terminal. See https://nogon.eu/docs/quickstart")
 	}
-	return setupConfiguration(bufio.NewReader(in), cmd.OutOrStdout())
+	return setupConfiguration(cmd.Context(), bufio.NewReader(in), cmd.OutOrStdout())
 }
 
-func setupConfiguration(in *bufio.Reader, out io.Writer) error {
+func setupConfiguration(ctx context.Context, in *bufio.Reader, out io.Writer) error {
 	filename, explicit := inspectionConfigSource()
 	overrides := globalConfigOverrides()
 	c, selected, err := config.LoadForInspection(filename, explicit, overrides...)
 	if explicit && filename != "" && selected == "" && errors.Is(err, os.ErrNotExist) {
 		// Only setup can create a missing, explicitly selected config.
 		c, err = config.LoadDraftForInspection(filename, nil, overrides...)
-	}
-	if err == nil {
-		err = c.Validate()
 	}
 	if err != nil {
 		if selected != "" {
@@ -65,20 +69,26 @@ CLI file imports extract content on the computer running the command and send pr
 		return err
 	}
 	if selected != "" || stored {
+		if err := c.Validate(); err != nil {
+			return fmt.Errorf("configuration %q: %w", configSourceLabel(selected), err)
+		}
 		if err := showSetupConfig(out, c, selected); err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintln(out, "Using the existing installation."); err != nil {
 			return err
 		}
-		return showSetupStartup(out, c, selected)
+		if err := showSetupStartup(out, c, selected, false); err != nil {
+			return err
+		}
+		return verifySetupConnection(ctx, in, out, c)
 	}
 
 	destination, err := filepath.Abs(filename)
 	if err != nil {
 		return fmt.Errorf("resolve setup configuration path: %w", err)
 	}
-	settings := map[string]any{}
+	appSettings := map[string]any{}
 	if source := c.Source("app.directory"); source.Kind == "default" {
 		answer, err := setupAnswer(in, out, fmt.Sprintf("Data directory [%q] ", c.App.Directory))
 		if errors.Is(err, io.EOF) {
@@ -92,18 +102,29 @@ CLI file imports extract content on the computer running the command and send pr
 			if err != nil {
 				return fmt.Errorf("resolve data directory: %w", err)
 			}
-			settings["app"] = map[string]string{"directory": path}
+			appSettings["directory"] = path
 		}
 	} else if _, err := fmt.Fprintf(out, "The data directory is set by %s.\n", source.Name); err != nil {
 		return err
 	}
 
+	sharedURL, err := promptSetupAccess(in, out)
+	if errors.Is(err, io.EOF) {
+		return cancelSetup(out)
+	}
+	if err != nil {
+		return err
+	}
+	settings := setupAccessSettings(appSettings, sharedURL)
 	raw, err := yaml.Marshal(settings)
 	if err != nil {
 		return err
 	}
 	draft, err := config.LoadDraftForInspection(destination, raw, overrides...)
 	if err != nil {
+		return err
+	}
+	if err := validateSetupAccess(draft, sharedURL); err != nil {
 		return err
 	}
 	if err := draft.Validate(); err != nil {
@@ -119,30 +140,145 @@ CLI file imports extract content on the computer running the command and send pr
 	if err := showSetupConfig(out, draft, destination); err != nil {
 		return err
 	}
+	save, err := confirmSetup(in, out, "Save this configuration? [y/N] ")
+	if err != nil {
+		return err
+	}
+	if !save {
+		return cancelSetup(out)
+	}
+	if err := saveSetupConfig(destination, explicit, draft, raw); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(out, "Config file created."); err != nil {
+		return err
+	}
+	if err := showSetupStartup(out, draft, destination, sharedURL != ""); err != nil {
+		return err
+	}
+	return verifySetupConnection(ctx, in, out, draft)
+}
+
+func promptSetupAccess(in *bufio.Reader, out io.Writer) (string, error) {
 	for {
-		answer, err := setupAnswer(in, out, "Save this configuration? [y/N] ")
-		if errors.Is(err, io.EOF) {
-			return cancelSetup(out)
-		}
+		answer, err := setupAnswer(in, out, "Access from this computer (personal) or across the network (shared)? [personal] ")
 		if err != nil {
-			return err
+			return "", err
 		}
 		switch strings.ToLower(answer) {
-		case "", "n", "no":
-			return cancelSetup(out)
-		case "y", "yes":
-			if err := saveSetupConfig(destination, explicit, draft, raw); err != nil {
-				return err
-			}
-			if _, err := fmt.Fprintln(out, "Config file created."); err != nil {
-				return err
-			}
-			return showSetupStartup(out, draft, destination)
+		case "", "personal", "p":
+			return "", nil
+		case "shared", "s":
+			return promptSetupSharedURL(in, out)
 		}
-		if _, err := fmt.Fprintln(out, "Enter yes or no."); err != nil {
-			return err
+		if _, err := fmt.Fprintln(out, "Enter personal or shared."); err != nil {
+			return "", err
 		}
 	}
+}
+
+func promptSetupSharedURL(in *bufio.Reader, out io.Writer) (string, error) {
+	if _, err := fmt.Fprintln(out, "Shared access uses individual accounts and an HTTPS reverse proxy. See https://nogon.eu/docs/server-setup"); err != nil {
+		return "", err
+	}
+	for {
+		answer, err := setupAnswer(in, out, "HTTPS address users will open in their browser, including any path prefix ")
+		if err != nil {
+			return "", err
+		}
+		u, err := url.Parse(answer)
+		if err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" {
+			if port, err := net.LookupPort("tcp", u.Port()); err == nil && (port > 0 || u.Port() == "") {
+				return strings.TrimRight(u.String(), "/"), nil
+			}
+		}
+		if _, err := fmt.Fprintln(out, "Enter a valid HTTPS URL with a hostname and no credentials, query, or fragment."); err != nil {
+			return "", err
+		}
+	}
+}
+
+func setupAccessSettings(app map[string]any, sharedURL string) map[string]any {
+	settings := map[string]any{}
+	server := map[string]string{}
+	address := config.DefaultServerAddress
+	if !setupLocalListener(address) {
+		_, port, _ := net.SplitHostPort(address)
+		if port == "" || port == "0" {
+			port = "4433"
+		}
+		address = net.JoinHostPort("127.0.0.1", port)
+		server["address"] = address
+	}
+	if sharedURL != "" {
+		app["user_handling"] = true
+		app["public"] = false
+		server["address"] = address
+		server["base_url"] = sharedURL
+	} else if config.DefaultServerBaseURL != "" {
+		// Derive the personal browser URL from the local listener.
+		server["base_url"] = ""
+	}
+	if len(app) > 0 {
+		settings["app"] = app
+	}
+	if len(server) > 0 {
+		settings["server"] = server
+	}
+	return settings
+}
+
+func setupLocalListener(address string) bool {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || !setupLoopbackIP(host) {
+		return false
+	}
+	number, err := net.LookupPort("tcp", port)
+	return err == nil && number > 0
+}
+
+func setupLoopbackIP(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
+func validateSetupAccess(c *config.Config, sharedURL string) error {
+	reject := func(path, requirement string) error {
+		if source := c.Source(path); source.Kind == "environment" || source.Kind == "flag" {
+			return fmt.Errorf("%s sets %s, which must %s for this setup", source.Name, path, requirement)
+		}
+		return fmt.Errorf("%s must %s for this setup", path, requirement)
+	}
+	switch {
+	case !setupLocalListener(c.Server.Address):
+		return reject("server.address", "use a loopback IP and a nonzero port")
+	case c.App.Public:
+		return reject("app.public", "be disabled")
+	case c.Server.ProxyAuthHeader != "":
+		return reject("server.proxy_auth_header", "be empty")
+	case sharedURL != "":
+		if !c.App.UserHandling {
+			return reject("app.user_handling", "be enabled")
+		}
+		if strings.TrimRight(c.Server.BaseURL, "/") != sharedURL {
+			return reject("server.base_url", "match the selected HTTPS URL")
+		}
+		if c.Server.OAuthOnly {
+			return reject("server.oauth_only", "be disabled to allow the first administrator to sign in")
+		}
+	case c.App.UserHandling:
+		return reject("app.user_handling", "be disabled for personal access")
+	case c.Server.BaseURL != "":
+		u, err := url.Parse(c.Server.BaseURL)
+		if err != nil || !setupLocalHost(u.Hostname()) {
+			return reject("server.base_url", "use a loopback address for personal access")
+		}
+	}
+	return nil
+}
+
+func setupLocalHost(host string) bool {
+	return strings.EqualFold(host, "localhost") || setupLoopbackIP(host)
 }
 
 func saveSetupConfig(destination string, explicit bool, draft *config.Config, raw []byte) error {
@@ -197,42 +333,220 @@ func showSetupConfig(out io.Writer, c *config.Config, filename string) error {
 	if db, _ := c.DatabaseConnection(); db == config.Psql {
 		backend = "PostgreSQL"
 	}
+	access := "no sign in required"
+	switch {
+	case c.App.UserHandling:
+		access = "individual accounts"
+	case c.App.AccessToken != "":
+		access = "server access token"
+	}
+	if c.App.Public {
+		access += " with public search enabled"
+	}
 	_, err := fmt.Fprintf(out, `Config file: %q
 Data directory: %q
 Database: %s
+Listen address: %q
 Browser URL: %s
+Access: %s
 
-`, configSourceLabel(filename), c.App.Directory, backend, c.BaseURL(""))
+`, configSourceLabel(filename), c.App.Directory, backend, c.Server.Address, c.BaseURL(""), access)
 	return err
 }
 
-func showSetupStartup(out io.Writer, c *config.Config, filename string) error {
+func showSetupStartup(out io.Writer, c *config.Config, filename string, freshShared bool) error {
+	startup := "Run nogon listen from this directory."
+	var explicitConfig bool
 	if filename != "" {
-		startup := "Run nogon listen from this directory."
 		discovered, _ := config.ResolvePath(defaultConfigFilename, false)
 		const explicitStartup = "Run nogon listen --config followed by the config path shown above."
 		if discovered != filename {
+			explicitConfig = true
 			startup = "This file needs an explicit path because of the default config search. " + explicitStartup
 		} else if name, explicit := configEnvironmentSource(); explicit {
 			selected, _ := config.ResolvePath(name, true)
 			if selected != filename {
+				explicitConfig = true
 				startup = "A config environment variable changes the selected file. " + explicitStartup
 			}
-		}
-		if _, err := fmt.Fprintln(out, startup); err != nil {
-			return err
 		}
 	}
 	source := c.Source("app.directory")
 	switch source.Kind {
 	case "file":
-		_, err := fmt.Fprintln(out, "Nogon loads the selected data directory from this config.")
-		return err
+		if _, err := fmt.Fprintln(out, "Nogon loads the selected data directory from this config."); err != nil {
+			return err
+		}
 	case "environment":
-		_, err := fmt.Fprintf(out, "Keep %s set when starting Nogon to use this data directory.\n", source.Name)
+		if _, err := fmt.Fprintf(out, "Keep %s set when starting Nogon to use this data directory.\n", source.Name); err != nil {
+			return err
+		}
+		if c.App.UserHandling {
+			if _, err := fmt.Fprintln(out, "Use the same data directory when creating accounts offline."); err != nil {
+				return err
+			}
+		}
+	}
+	switch {
+	case (c.App.UserHandling || c.App.AccessToken != "") && !setupSecureBrowserURL(c.BaseURL("")):
+		if _, err := fmt.Fprintln(out, "Use HTTPS before signing in over the network."); err != nil {
+			return err
+		}
+	case c.App.UserHandling:
+		if err := showSetupAdmin(out, c, freshShared, explicitConfig); err != nil {
+			return err
+		}
+	case c.App.AccessToken != "":
+		if _, err := fmt.Fprintln(out, "Sign in with the access token configured for this installation."); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintln(out, startup)
+	return err
+}
+
+func showSetupAdmin(out io.Writer, c *config.Config, freshShared, explicitConfig bool) error {
+	if freshShared {
+		if _, err := fmt.Fprintf(out, "Configure your HTTPS reverse proxy to forward requests to %s.\n", c.Server.Address); err != nil {
+			return err
+		}
+	} else if c.Server.OAuthOnly || c.Server.ProxyAuthHeader != "" {
+		_, err := fmt.Fprintln(out, "Sign in with an existing administrator account through the configured authentication provider.")
+		return err
+	} else if _, err := fmt.Fprintln(out, "Sign in with an existing administrator account. For an unfinished installation, create the first administrator as follows."); err != nil {
 		return err
 	}
-	return nil
+	bootstrap := "With Nogon stopped, run nogon user create --offline --admin USERNAME."
+	if explicitConfig {
+		bootstrap = "With Nogon stopped, run nogon user create --offline --admin USERNAME --config followed by the config path shown above."
+	}
+	if _, err := fmt.Fprintln(out, bootstrap+" The command prompts for a password."); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(out, "After the administrator exists, start Nogon or reconnect to the running server.")
+	return err
+}
+
+func verifySetupConnection(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config) error {
+	prompt := "Check the connection at the browser URL shown above? [y/N] "
+	for {
+		check, err := confirmSetup(in, out, prompt)
+		if err != nil {
+			return err
+		}
+		if !check {
+			_, err := fmt.Fprintln(out, "Access verification pending. Rerun setup when you are ready to check the connection.")
+			return err
+		}
+		verified, err := checkSetupConnection(ctx, in, out, c)
+		if err != nil || verified {
+			return err
+		}
+		prompt = "Retry the connection check? [y/N] "
+	}
+}
+
+func checkSetupConnection(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config) (bool, error) {
+	address := c.BaseURL("")
+	remote, err := fetchSetupServerConfig(ctx, address, "")
+	if err != nil {
+		_, err := fmt.Fprintln(out, diagnosticRequestError(err))
+		return false, err
+	}
+	if !supportedServerAuthMode(remote.AuthMode) {
+		_, err := fmt.Fprintln(out, "Response is not a supported Nogon configuration. Check the browser URL and reverse proxy.")
+		return false, err
+	}
+	if _, err := fmt.Fprintln(out, "Nogon server is reachable."); err != nil {
+		return false, err
+	}
+	if c.App.UserHandling && !c.App.Public && (remote.AuthMode != "user" || remote.Public) {
+		_, err := fmt.Fprintln(out, "This URL must serve a private instance with individual user accounts. Check the proxy and the config used by the running server.")
+		return false, err
+	}
+	if remote.AuthMode == "none" {
+		_, err := fmt.Fprintln(out, "Anyone who can reach this server can use it without signing in.")
+		return true, err
+	}
+	if !setupSecureBrowserURL(address) {
+		_, err := fmt.Fprintln(out, "Use HTTPS at the browser URL before verifying sign in over the network.")
+		return false, err
+	}
+	if c.App.AccessToken != "" {
+		useToken, err := confirmSetup(in, out, "Check the configured access token at this URL? [y/N] ")
+		if err != nil {
+			return false, err
+		}
+		if useToken {
+			verified, err := checkSetupAccessToken(ctx, out, c, remote.AuthMode)
+			if err != nil || verified {
+				return verified, err
+			}
+		}
+	}
+	return confirmSetupBrowserSignIn(in, out, remote.AuthMode)
+}
+
+func setupSecureBrowserURL(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && (u.Scheme == "https" || (u.Scheme == "http" && setupLocalHost(u.Hostname())))
+}
+
+func fetchSetupServerConfig(ctx context.Context, address, token string) (*client.ServerConfig, error) {
+	httpClient := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	c := client.New(address, client.WithHTTPClient(httpClient), client.WithUserAgent(UserAgent), client.WithAccessToken(token))
+	return c.FetchConfigContext(ctx)
+}
+
+func checkSetupAccessToken(ctx context.Context, out io.Writer, c *config.Config, mode string) (bool, error) {
+	remote, err := fetchSetupServerConfig(ctx, c.BaseURL(""), c.App.AccessToken)
+	if err != nil {
+		message := diagnosticRequestError(err)
+		if status, ok := errors.AsType[*client.HTTPError](err); ok && (status.StatusCode == http.StatusUnauthorized || status.StatusCode == http.StatusForbidden) {
+			message = "The configured access token was rejected."
+		}
+		_, err := fmt.Fprintln(out, message)
+		return false, err
+	}
+	if remote.AuthMode != mode || !remote.Authenticated {
+		_, err := fmt.Fprintln(out, "The configured access token was rejected.")
+		return false, err
+	}
+	if mode == "user" {
+		if !remote.CanConfigure {
+			_, err := fmt.Fprintln(out, "The token belongs to an authenticated user. Verify an administrator account to continue.")
+			return false, err
+		}
+		if !c.App.Public && remote.Public {
+			_, err := fmt.Fprintln(out, "The server allows anonymous searches. Check the config used by the running server.")
+			return false, err
+		}
+		_, err := fmt.Fprintln(out, "Administrator access verified.")
+		return true, err
+	}
+	_, err = fmt.Fprintln(out, "Authenticated access verified.")
+	return true, err
+}
+
+func confirmSetupBrowserSignIn(in *bufio.Reader, out io.Writer, mode string) (bool, error) {
+	instruction := "Open Nogon in your browser and sign in with the server access token."
+	if mode == "user" {
+		instruction = "Sign in to Nogon in your browser and open Instance settings to confirm administrator access."
+	}
+	if _, err := fmt.Fprintln(out, instruction); err != nil {
+		return false, err
+	}
+	confirmed, err := confirmSetup(in, out, "Did you verify sign in in your browser? [y/N] ")
+	if err != nil || !confirmed {
+		return false, err
+	}
+	_, err = fmt.Fprintln(out, "Browser sign in confirmed.")
+	return true, err
 }
 
 func setupAnswer(in *bufio.Reader, out io.Writer, prompt string) (string, error) {
@@ -241,6 +555,27 @@ func setupAnswer(in *bufio.Reader, out io.Writer, prompt string) (string, error)
 	}
 	line, err := in.ReadString('\n')
 	return strings.TrimSpace(line), err
+}
+
+func confirmSetup(in *bufio.Reader, out io.Writer, prompt string) (bool, error) {
+	for {
+		answer, err := setupAnswer(in, out, prompt)
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(answer) {
+		case "y", "yes":
+			return true, nil
+		case "", "n", "no":
+			return false, nil
+		}
+		if _, err := fmt.Fprintln(out, "Enter yes or no."); err != nil {
+			return false, err
+		}
+	}
 }
 
 func cancelSetup(out io.Writer) error {

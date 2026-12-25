@@ -3,7 +3,9 @@
 package cmd
 
 import (
+	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -46,11 +48,185 @@ func TestSetupRequiresInteractiveTerminal(t *testing.T) {
 	}
 }
 
+func TestSetupSavesPrivateSharedConfigurationAndGuidesFirstAdmin(t *testing.T) {
+	dir := setupTestHome(t)
+	filename := filepath.Join(dir, "settings", "nogon.yml")
+	const baseURL = "https://search.example.test/library"
+	out, err := executeSetup(t, strings.NewReader("\nshared\n"+baseURL+"\nyes\n"), "--config", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeStart, _, hasStart := strings.Cut(out, "Run nogon listen --config")
+	for _, want := range []string{baseURL, "reverse proxy", "Nogon stopped", "nogon user create --offline --admin", "config path shown above", "After the administrator exists"} {
+		if !hasStart || !strings.Contains(beforeStart, want) {
+			t.Errorf("setup did not explain %q before starting Nogon: %s", want, out)
+		}
+	}
+	c, _, err := config.LoadForInspection(filename, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !c.App.UserHandling || c.App.Public || c.Server.ProxyAuthHeader != "" || c.Server.Address != "127.0.0.1:4433" || c.BaseURL("") != baseURL {
+		t.Fatalf("setup did not save private shared access at %s with a loopback listener", baseURL)
+	}
+	if _, err := os.Stat(c.App.Directory); !os.IsNotExist(err) {
+		t.Fatalf("setup initialized runtime storage before bootstrap: %v", err)
+	}
+	saved, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("resume bootstrap", func(t *testing.T) {
+		out, err := executeSetup(t, strings.NewReader("no\n"), "--config", filename)
+		if err != nil || !strings.Contains(out, "existing administrator account") || !strings.Contains(out, "nogon user create --offline --admin") {
+			t.Fatalf("setup did not explain how to resume bootstrap: %v, %s", err, out)
+		}
+		if raw, err := os.ReadFile(filename); err != nil || string(raw) != string(saved) {
+			t.Fatalf("rerunning setup changed the existing config: %v", err)
+		}
+		if _, err := os.Stat(c.App.Directory); !os.IsNotExist(err) {
+			t.Fatalf("rerunning setup initialized runtime storage: %v", err)
+		}
+	})
+}
+
+func TestSetupRequiresValidHTTPSForSharedAccess(t *testing.T) {
+	for _, address := range []string{"http://search.example.test/library", "https:///library", "https://user:private-url-secret@search.example.test", "https://search.example.test:65536"} {
+		t.Run(address, func(t *testing.T) {
+			dir := setupTestHome(t)
+			out, err := executeSetup(t, strings.NewReader("\nshared\n"+address+"\n"))
+			if err != nil || !strings.Contains(out, "Enter a valid HTTPS URL") || strings.Contains(out, "Save this configuration?") || strings.Contains(out, "private-url-secret") {
+				t.Fatalf("setup did not reject the unsafe HTTPS choice: %v, %s", err, out)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "config.yml")); !os.IsNotExist(err) {
+				t.Fatalf("setup saved config despite an invalid URL: %v", err)
+			}
+		})
+	}
+}
+
+func TestSetupRejectsConflictingAccessOverrides(t *testing.T) {
+	for _, tc := range []struct{ name, variable, value, access string }{
+		{"personal nonlocal listen address", "NOGON__SERVER__ADDRESS", "0.0.0.0:4433", "personal\n"},
+		{"shared nonlocal listen address", "NOGON__SERVER__ADDRESS", "0.0.0.0:4433", "shared\nhttps://search.example.test\n"},
+		{"shared anonymous search", "NOGON__APP__PUBLIC", "true", "shared\nhttps://search.example.test\n"},
+		{"shared user handling disabled", "NOGON__APP__USER_HANDLING", "false", "shared\nhttps://search.example.test\n"},
+		{"shared proxy authentication override", "NOGON__SERVER__PROXY_AUTH_HEADER", "Untrusted-User", "shared\nhttps://search.example.test\n"},
+		{"shared alternate URL", "NOGON__SERVER__BASE_URL", "http://search.example.test", "shared\nhttps://search.example.test\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setupTestHome(t)
+			t.Setenv(tc.variable, tc.value)
+			out, err := executeSetup(t, strings.NewReader("\n"+tc.access+"yes\n"))
+			if err == nil || !strings.Contains(err.Error(), tc.variable) || strings.Contains(out, "Save this configuration?") {
+				t.Fatalf("setup did not identify %s as a conflicting setting: %v, %s", tc.variable, err, out)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "config.yml")); !os.IsNotExist(err) {
+				t.Fatalf("setup wrote an unsafe config: %v", err)
+			}
+		})
+	}
+}
+
+func TestSetupChecksAuthenticatedAccessAtSharedBrowserURL(t *testing.T) {
+	dir := setupTestHome(t)
+	filename := filepath.Join(dir, "config.yml")
+	const yaml = "app:\n  user_handling: true\n  access_token: private-setup-token\nserver:\n  base_url: https://search.example.test/library\n"
+	writeSetupTestFile(t, filename, yaml)
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	var requests int
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.URL.String() != "https://search.example.test/library/api/config" {
+			t.Errorf("connection check targeted %s", r.URL)
+		}
+		if requests == 1 {
+			if r.Header.Get("X-Access-Token") != "" {
+				t.Error("reachability check sent credentials")
+			}
+			return nil, errors.New("test transport failure containing private-setup-token")
+		}
+		if requests == 2 {
+			return setupConfigResponse(`{"authMode":"user","authenticated":false}`), nil
+		}
+		if r.Header.Get("X-Access-Token") != "private-setup-token" {
+			t.Error("confirmed check did not send the configured token")
+		}
+		return setupConfigResponse(`{"authMode":"user","authenticated":true,"canConfigure":true}`), nil
+	})
+	out, err := executeSetup(t, strings.NewReader("yes\nyes\nyes\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Cannot read a Nogon response", "Retry", "Nogon server is reachable", "Administrator access verified"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("setup did not report %q: %s", want, out)
+		}
+	}
+	if requests != 3 || strings.Contains(out, "private-setup-token") {
+		t.Errorf("unexpected access check, %d requests: %s", requests, out)
+	}
+	if raw, err := os.ReadFile(filename); err != nil || string(raw) != yaml {
+		t.Fatalf("setup changed the existing config: %v", err)
+	}
+}
+
+func setupConfigResponse(body string) *http.Response {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
+}
+
+func TestSetupSeparatesReachabilityFromSignIn(t *testing.T) {
+	for _, tc := range []struct {
+		name, scheme, input, authMode, wantedOutput string
+		status, requests                            int
+	}{
+		{"rejected token", "https", "yes\nyes\nno\nno\n", "user", "The configured access token was rejected.", http.StatusUnauthorized, 2},
+		{"browser session", "https", "yes\nno\nyes\n", "user", "Browser sign in confirmed.", 0, 1},
+		{"unencrypted connection", "http", "yes\nno\n", "user", "Use HTTPS at the browser URL", 0, 1},
+		{"wrong server mode", "https", "yes\nno\n", "none", "must serve a private instance with individual user accounts", 0, 1},
+		{"credential redirect", "https", "yes\nyes\nno\nno\n", "user", "Server returned HTTP 302", http.StatusFound, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setupTestHome(t)
+			writeSetupTestFile(t, filepath.Join(dir, "config.yml"), "app:\n  user_handling: true\n  access_token: private-setup-token\nserver:\n  base_url: "+tc.scheme+"://search.example.test/library\n")
+			transport := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = transport })
+			var requests int
+			http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				requests++
+				token := r.Header.Get("X-Access-Token")
+				if r.URL.Hostname() != "search.example.test" || (requests == 1 && token != "") || (requests == 2 && token != "private-setup-token") {
+					t.Errorf("unexpected request to %s with token present %t", r.URL, token != "")
+				}
+				if requests == 1 {
+					return setupConfigResponse(`{"authMode":"` + tc.authMode + `","authenticated":false}`), nil
+				}
+				return &http.Response{
+					StatusCode: tc.status,
+					Body:       io.NopCloser(strings.NewReader("private-setup-token")),
+					Header:     http.Header{"Location": {"https://other.example.test/"}},
+				}, nil
+			})
+			out, err := executeSetup(t, strings.NewReader(tc.input))
+			if err != nil || !strings.Contains(out, "Nogon server is reachable") || !strings.Contains(out, tc.wantedOutput) {
+				t.Fatalf("unexpected access check: %v, %s", err, out)
+			}
+			if requests != tc.requests || strings.Contains(out, "private-setup-token") || strings.Contains(out, "Administrator access verified") {
+				t.Errorf("unexpected access result after %d requests: %s", requests, out)
+			}
+		})
+	}
+}
+
 func TestSetupSavesReviewedStorageChoice(t *testing.T) {
 	dir := setupTestHome(t)
 	filename := filepath.Join(dir, "settings", "nogon.yml")
 	data := filepath.Join(dir, "Search data")
-	out, err := executeSetup(t, strings.NewReader(data+"\nyes\n"), "--config", filename)
+	out, err := executeSetup(t, strings.NewReader(data+"\n\nyes\n"), "--config", filename)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +283,7 @@ func TestSetupStartupWithDiscoveredConfigAndCustomStorage(t *testing.T) {
 				t.Setenv("NOGON_CONFIG", other)
 			}
 			data := filepath.Join(dir, "Search data")
-			out, err := executeSetup(t, strings.NewReader(data+"\nyes\n"), "--config", filename)
+			out, err := executeSetup(t, strings.NewReader(data+"\n\nyes\n"), "--config", filename)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +300,7 @@ func TestSetupStartupWithDiscoveredConfigAndCustomStorage(t *testing.T) {
 func TestSetupAcceptsDefaultAndRestartsWithoutWriting(t *testing.T) {
 	dir := setupTestHome(t)
 	filename := filepath.Join(dir, "config.yml")
-	out, err := executeSetup(t, strings.NewReader("\ny\n"))
+	out, err := executeSetup(t, strings.NewReader("\n\ny\n"))
 	if err != nil || !strings.Contains(out, "Config file created") {
 		t.Fatalf("setup with defaults = %v, output = %q", err, out)
 	}
@@ -143,7 +319,7 @@ func TestSetupAcceptsDefaultAndRestartsWithoutWriting(t *testing.T) {
 }
 
 func TestSetupCancellationDoesNotCreateFiles(t *testing.T) {
-	for _, input := range []string{"", "\n", "\nno\n", "\nyes"} {
+	for _, input := range []string{"", "\n", "\n\n", "\n\nno\n", "\n\nyes", "\nshared\n"} {
 		t.Run(input, func(t *testing.T) {
 			dir := setupTestHome(t)
 			out, err := executeSetup(t, strings.NewReader(input), "--config", filepath.Join(dir, "nested", "config.yml"))
@@ -221,7 +397,7 @@ func TestSetupReportsStorageFromOverridingEnvironment(t *testing.T) {
 	dir := setupTestHome(t)
 	t.Setenv("HISTER_DATA_DIR", filepath.Join(dir, "legacy-location"))
 	t.Setenv("NOGON_DATA_DIR", filepath.Join(dir, "selected-location"))
-	out, err := executeSetup(t, strings.NewReader("yes\n"))
+	out, err := executeSetup(t, strings.NewReader("\nyes\n"))
 	if err != nil || !strings.Contains(out, "NOGON_DATA_DIR") || !strings.Contains(out, "selected-location") || strings.Contains(out, "legacy-location") {
 		t.Fatalf("setup = %v, output = %q, want Nogon environment override", err, out)
 	}
@@ -268,7 +444,7 @@ func TestSetupPreservesConfigCreatedDuringReview(t *testing.T) {
 			dir := setupTestHome(t)
 			const original = "app:\n  title: Configuration from another terminal\n"
 			confirm := strings.NewReader("yes\n")
-			input := io.MultiReader(strings.NewReader("\n"), setupTestReader(func(p []byte) (int, error) {
+			input := io.MultiReader(strings.NewReader("\n\n"), setupTestReader(func(p []byte) (int, error) {
 				writeSetupTestFile(t, filepath.Join(dir, filename), original)
 				return confirm.Read(p)
 			}))

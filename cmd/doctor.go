@@ -79,7 +79,7 @@ func diagnoseServer(ctx context.Context, cl *client.Client, report func(types.Di
 	if err != nil {
 		return report(types.DiagnosticCheck{Name: "server.connection", Status: "error", Message: diagnosticRequestError(err)})
 	}
-	if serverConfig.AuthMode != "none" && serverConfig.AuthMode != "token" && serverConfig.AuthMode != "user" {
+	if !supportedServerAuthMode(serverConfig.AuthMode) {
 		return report(types.DiagnosticCheck{Name: "server.connection", Status: "error", Message: "Response is not a supported Nogon configuration; check --server-url"})
 	}
 	if err := report(types.DiagnosticCheck{Name: "server.connection", Status: "ok", Message: "Nogon server is reachable"}); err != nil {
@@ -124,6 +124,10 @@ func diagnoseServer(ctx context.Context, cl *client.Client, report func(types.Di
 		}
 	}
 	return nil
+}
+
+func supportedServerAuthMode(mode string) bool {
+	return mode == "none" || mode == "token" || mode == "user"
 }
 
 // HTTP errors and transport errors can contain response bodies and credentials
