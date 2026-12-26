@@ -18,6 +18,10 @@ Set `server.base_url` to the URL people use in their browsers. Browser searches 
 
 Browsers can omit `Origin` on ordinary requests. In that case Nogon checks the hostname in `Host`, allowing a different port for container mappings. Native HTTP clients such as the CLI and MCP can use a different hostname with a valid access token. Health checks can use `/health` directly. Enable authentication if untrusted clients can reach the server over the network.
 
+## Guided Shared Setup
+
+For a new private shared installation, run `nogon setup` on the server computer and choose shared access. Enter the HTTPS address people will open, including any path prefix. Configure your reverse proxy to point to the listen address shown by setup. Use the same config to create the first administrator while Nogon is stopped, then start the server and verify access and search. See [Guided Setup](quickstart#guided-setup) and the [HTTPS proxy examples](#over-the-internet).
+
 ## Local Network
 
 The [`server` configuration] needs to be edited to tell the Nogon server to allow talking with other machines on the local network (usually, this means "connected to your router").

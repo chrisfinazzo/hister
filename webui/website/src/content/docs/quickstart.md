@@ -9,7 +9,15 @@ description: 'Start a local Nogon server, connect a browser extension, and searc
 import screenshot from "#lib/assets/landing_screenshot.png";
 </script>
 
-The simplest way to use Nogon requires no configuration. First [install the Nogon binary](installing), then follow the steps below.
+First [install the Nogon binary](installing). You can use guided setup or start the server with the defaults below.
+
+## Guided Setup
+
+On the computer that will host Nogon, open a terminal and run `nogon setup`. Choose a data directory and personal or shared access, then review the configuration before saving. For shared access, have an HTTPS address and a reverse proxy ready. Follow the prompt to create the first administrator while Nogon is stopped. See [Server Setup](server-setup#guided-shared-setup).
+
+Start Nogon in another terminal using the command setup displays. If it asks for `--config`, pass the config file path shown in the summary. Return to setup to check the connection, then connect your browser extension and save a page you choose. You can also use **Add a page** in Nogon and enter a URL and title. Search for a distinctive phrase from the saved page or title and confirm that the matching URL appears.
+
+You can skip the optional semantic search probe. If you stop the walkthrough, run `nogon setup` again with the same config to pick up the access and search checks. See [Guided Setup in the Terminal Client](terminal-client#guided-setup).
 
 ## Running the Server
 

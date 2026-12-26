@@ -38,6 +38,7 @@ func configureCommandScopes() {
 	setCommandScope(configShowCmd, executionScopeLocal, "server-url", "token", "search-url")
 	setCommandScope(configValidateCmd, executionScopeLocal, "server-url", "token", "search-url")
 	setCommandScope(doctorCmd, executionScopeHybrid, "client-timeout", "search-url")
+	setCommandScope(setupCmd, executionScopeHybrid)
 	setCommandScope(listURLsCmd, executionScopeHybrid)
 	setCommandScope(listFilesCmd, executionScopeLocal)
 	setCommandScope(addCmd, executionScopeRemote, "client-timeout")

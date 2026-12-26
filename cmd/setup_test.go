@@ -21,6 +21,32 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestSetupHelpShowsHybridScopeAndApplicableFlags(t *testing.T) {
+	setupCmd.InitDefaultHelpFlag()
+	flag := setupCmd.Flags().Lookup("help")
+	previous, changed := flag.Value.String(), flag.Changed
+	t.Cleanup(func() {
+		if err := flag.Value.Set(previous); err != nil {
+			t.Error(err)
+		}
+		flag.Changed = changed
+	})
+	out, err := executeSetup(t, strings.NewReader(""), "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Hybrid. Uses or can use both local Nogon state", "--config", "--server-url", "--token"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("setup help omitted %q: %s", want, out)
+		}
+	}
+	for _, flag := range []string{"--client-timeout", "--search-url"} {
+		if strings.Contains(out, flag) {
+			t.Errorf("setup help advertised the unused %s flag: %s", flag, out)
+		}
+	}
+}
+
 func TestSetupRequiresInteractiveTerminal(t *testing.T) {
 	dir := t.TempDir()
 	filename := filepath.Join(dir, "config.yml")
