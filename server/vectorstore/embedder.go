@@ -167,6 +167,10 @@ func (e *embeddingStatusError) Error() string {
 	return fmt.Sprintf("embedding endpoint returned %d: %s", e.statusCode, e.body)
 }
 
+func (e *embeddingStatusError) HTTPStatusCode() int {
+	return e.statusCode
+}
+
 func (e *embeddingStatusError) transient() bool {
 	switch e.statusCode {
 	case http.StatusRequestTimeout,
@@ -329,6 +333,17 @@ func (e *Embedder) doEmbeddingRequest(ctx context.Context, sem chan struct{}, in
 // Embed converts a single text into a float32 vector.
 func (e *Embedder) Embed(ctx context.Context, text string) ([]float32, error) {
 	return e.embed(ctx, e.sem, text)
+}
+
+// Probe checks whether the selected endpoint returns an embedding of the
+// configured size. Redirects require a new, explicit endpoint selection.
+func (e *Embedder) Probe(ctx context.Context, sample string) error {
+	probe := *e
+	httpClient := *e.client
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	probe.client = &httpClient
+	_, err := probe.Embed(ctx, sample)
+	return err
 }
 
 func (e *Embedder) embed(ctx context.Context, sem chan struct{}, text string) ([]float32, error) {

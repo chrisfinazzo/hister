@@ -14,12 +14,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/asciimoo/nogon/client"
 	"github.com/asciimoo/nogon/config"
 	"github.com/asciimoo/nogon/files"
+	"github.com/asciimoo/nogon/server/vectorstore"
 
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
@@ -388,7 +390,7 @@ func showSetupStartup(out io.Writer, c *config.Config, filename string, freshSha
 		}
 	}
 	switch {
-	case (c.App.UserHandling || c.App.AccessToken != "") && !setupSecureBrowserURL(c.BaseURL("")):
+	case (c.App.UserHandling || c.App.AccessToken != "") && !setupSecureURL(c.BaseURL("")):
 		if _, err := fmt.Fprintln(out, "Use HTTPS before signing in over the network."); err != nil {
 			return err
 		}
@@ -443,7 +445,11 @@ func setupBrowser(ctx context.Context, in *bufio.Reader, out io.Writer, c *confi
 			return err
 		}
 		if authMode != "" {
-			return verifySetupFirstSearch(in, out, c, authMode)
+			confirmed, err := verifySetupFirstSearch(in, out, c, authMode)
+			if err != nil || !confirmed {
+				return err
+			}
+			return setupSemanticSearch(ctx, in, out, c)
 		}
 		prompt = "Retry the connection check? [y/N] "
 	}
@@ -471,7 +477,7 @@ func checkSetupConnection(ctx context.Context, in *bufio.Reader, out io.Writer, 
 		_, err := fmt.Fprintln(out, "Anyone who can reach this server can use it without signing in.")
 		return remote.AuthMode, err
 	}
-	if !setupSecureBrowserURL(address) {
+	if !setupSecureURL(address) {
 		_, err := fmt.Fprintln(out, "Use HTTPS at the browser URL before verifying sign in over the network.")
 		return "", err
 	}
@@ -497,7 +503,7 @@ func checkSetupConnection(ctx context.Context, in *bufio.Reader, out io.Writer, 
 	return remote.AuthMode, nil
 }
 
-func setupSecureBrowserURL(address string) bool {
+func setupSecureURL(address string) bool {
 	u, err := url.Parse(address)
 	return err == nil && (u.Scheme == "https" || (u.Scheme == "http" && setupLocalHost(u.Hostname())))
 }
@@ -559,7 +565,7 @@ func confirmSetupBrowserSignIn(in *bufio.Reader, out io.Writer, mode string) (bo
 	return true, err
 }
 
-func verifySetupFirstSearch(in *bufio.Reader, out io.Writer, c *config.Config, authMode string) error {
+func verifySetupFirstSearch(in *bufio.Reader, out io.Writer, c *config.Config, authMode string) (bool, error) {
 	auth := "Leave Access Token blank and choose Save Settings."
 	switch authMode {
 	case "token":
@@ -583,35 +589,240 @@ Enter a page URL and a title or text you want to search for, then choose Save. N
 
 Search Nogon for a distinctive phrase from the saved title or text and look for the matching URL.
 `, c.BaseURL(""), c.BaseURL(""), auth, c.BaseURL("/add")); err != nil {
-		return err
+		return false, err
 	}
 	for {
 		answer, err := setupAnswer(in, out, "Did the matching URL appear? [yes/retry/skip] ")
 		if errors.Is(err, io.EOF) {
 			answer = "skip"
 		} else if err != nil {
-			return err
+			return false, err
 		}
 		switch strings.ToLower(answer) {
 		case "yes", "y":
 			_, err := fmt.Fprintln(out, "First search confirmed.")
-			return err
+			return true, err
 		case "", "skip", "no", "n":
 			_, err := fmt.Fprintln(out, "First search pending. Rerun setup when you are ready to try again.")
-			return err
+			return false, err
 		case "retry", "r":
 			if _, err := fmt.Fprint(out, `If the extension shows Server unreachable, check its Server URL and use Retry when Nogon is running.
 If the server requires sign in, search with the account or token that saved the page.
 If the page was skipped, choose another page. After saving, give Nogon a moment to finish indexing and search again.
 `); err != nil {
-				return err
+				return false, err
 			}
 		default:
 			if _, err := fmt.Fprintln(out, "Enter yes, retry, or skip."); err != nil {
+				return false, err
+			}
+		}
+	}
+}
+
+func setupSemanticSearch(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config) error {
+	status := "disabled"
+	if c.SemanticSearch.Enable {
+		status = "enabled"
+	}
+	if _, err := fmt.Fprintf(out, "\nSemantic search is %s in the current configuration. Review it in Instance settings at %s\n", status, c.BaseURL("/settings")); err != nil {
+		return err
+	}
+	test, err := confirmSetup(in, out, "Test an embedding service now? [y/N] ")
+	if err != nil || !test {
+		return err
+	}
+	storage := "a separate vectors.sqlite3 file next to the server's SQLite database"
+	if backend, _ := c.DatabaseConnection(); backend == config.Psql {
+		storage = "the configured PostgreSQL database"
+	}
+	if _, err := fmt.Fprintf(out, `When semantic search is enabled, Nogon sends document text, searchable metadata, and search queries to the embedding service.
+A loopback endpoint uses a service on the Nogon server host. A hosted endpoint receives that content outside the server.
+Nogon stores the resulting vectors in %s.
+This probe runs on the computer running setup. Once enabled, the server contacts the service from its own host.
+`, storage); err != nil {
+		return err
+	}
+	candidate := *c
+	if err := promptSetupEmbedding(in, out, &candidate.SemanticSearch); err != nil {
+		if errors.Is(err, io.EOF) {
+			_, err := fmt.Fprintln(out, "Embedding probe skipped.")
+			return err
+		}
+		return err
+	}
+	if err := candidate.Validate(); err != nil {
+		return reportSetupEmbeddingValidation(out, err)
+	}
+	probe := &candidate.SemanticSearch
+	if err := setupEmbeddingCredentials(in, out, probe, c.SemanticSearch); err != nil {
+		return err
+	}
+	if err := probe.Validate(); err != nil {
+		return reportSetupEmbeddingValidation(out, err)
+	}
+	sample := "a fixed sample phrase"
+	if probe.APIKey != "" || len(probe.Headers) > 0 {
+		sample += " and the selected credentials"
+	}
+	if _, err := fmt.Fprintf(out, "The probe will send %s to %s.\n", sample, setupEmbeddingAddress(probe.EmbeddingEndpoint)); err != nil {
+		return err
+	}
+	send, err := confirmSetup(in, out, "Send the probe now? [y/N] ")
+	if err != nil {
+		return err
+	}
+	if !send {
+		_, err := fmt.Fprintln(out, "Embedding probe skipped.")
+		return err
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := vectorstore.NewEmbedder(probe).Probe(probeCtx, "Nogon embedding connection test."); err != nil {
+		_, err := fmt.Fprintln(out, setupEmbeddingProbeError(err))
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "Embedding probe passed with %d dimensions.\n", probe.Dimensions); err != nil {
+		return err
+	}
+	return showSetupEmbeddingSettings(out, c, probe)
+}
+
+func promptSetupEmbedding(in *bufio.Reader, out io.Writer, probe *config.SemanticSearch) error {
+	probe.Enable = true
+	probe.APIKey = ""
+	probe.Headers = map[string]string{}
+	endpoint, err := setupAnswer(in, out, fmt.Sprintf("Embedding endpoint [%s] ", setupEmbeddingAddress(probe.EmbeddingEndpoint)))
+	if err != nil {
+		return err
+	}
+	if endpoint != "" {
+		probe.EmbeddingEndpoint = endpoint
+	}
+	model, err := setupAnswer(in, out, fmt.Sprintf("Embedding model [%q] ", probe.EmbeddingModel))
+	if err != nil {
+		return err
+	}
+	if model != "" {
+		probe.EmbeddingModel = model
+	}
+	for {
+		dimensions, err := setupAnswer(in, out, fmt.Sprintf("Expected embedding dimensions [%d] ", probe.Dimensions))
+		if err != nil || dimensions == "" {
+			return err
+		}
+		if n, err := strconv.Atoi(dimensions); err == nil && n > 0 {
+			probe.Dimensions = n
+			return nil
+		}
+		if _, err := fmt.Fprintln(out, "Enter a positive number of dimensions."); err != nil {
+			return err
+		}
+	}
+}
+
+func setupEmbeddingAddress(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" {
+		return "no valid endpoint configured"
+	}
+	hasQuery := u.RawQuery != "" || u.ForceQuery
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	if hasQuery {
+		return u.String() + " (query parameters hidden)"
+	}
+	return u.String()
+}
+
+func setupEmbeddingCredentials(in *bufio.Reader, out io.Writer, probe *config.SemanticSearch, current config.SemanticSearch) error {
+	if !setupSecureURL(probe.EmbeddingEndpoint) {
+		_, err := fmt.Fprintln(out, "This probe can send the sample over HTTP. Use HTTPS to send credentials to a network endpoint.")
+		return err
+	}
+	if probe.EmbeddingEndpoint == current.EmbeddingEndpoint && (current.APIKey != "" || len(current.Headers) > 0) {
+		useSaved, err := confirmSetup(in, out, "Use the configured embedding credentials for this endpoint? [y/N] ")
+		if err != nil {
+			return err
+		}
+		if useSaved {
+			probe.APIKey, probe.Headers = current.APIKey, current.Headers
+			return nil
+		}
+	}
+	useKey, err := confirmSetup(in, out, "Enter an API key for this probe? [y/N] ")
+	if err != nil || !useKey {
+		return err
+	}
+	probe.APIKey, err = promptPassword("Embedding API key: ")
+	if err != nil {
+		return errors.New("embedding probe stopped while reading the API key")
+	}
+	return nil
+}
+
+func reportSetupEmbeddingValidation(out io.Writer, err error) error {
+	message := "Check the embedding endpoint, model, and dimensions."
+	if field, ok := errors.AsType[config.FieldError](err); ok && strings.HasPrefix(field.Path, "semantic_search.") {
+		message = field.Error()
+	}
+	_, err = fmt.Fprintln(out, "Embedding probe skipped. "+message)
+	return err
+}
+
+func setupEmbeddingProbeError(err error) string {
+	if size, ok := errors.AsType[*vectorstore.DimensionMismatchError](err); ok {
+		return fmt.Sprintf("Embedding dimension mismatch (expected %d, got %d). Check the model's output size.", size.Expected, size.Got)
+	}
+	if status, ok := errors.AsType[interface {
+		error
+		HTTPStatusCode() int
+	}](err); ok {
+		code := status.HTTPStatusCode()
+		if code == http.StatusUnauthorized || code == http.StatusForbidden {
+			return "Embedding service rejected authentication. Check the API key or configured credentials."
+		}
+		return fmt.Sprintf("Embedding service returned HTTP %d. Check the endpoint and model.", code)
+	}
+	if failure, ok := errors.AsType[net.Error](err); errors.Is(err, context.DeadlineExceeded) || (ok && failure.Timeout()) {
+		return "Embedding probe timed out. Check that the service is running and the model is ready."
+	}
+	if errors.Is(err, context.Canceled) {
+		return "Embedding probe canceled."
+	}
+	return "Embedding probe failed. Check the service address, TLS certificates, and model."
+}
+
+func showSetupEmbeddingSettings(out io.Writer, c *config.Config, probe *config.SemanticSearch) error {
+	if _, err := fmt.Fprintf(out, `To apply the tested values, open Semantic search in Instance settings at %s
+Enable semantic search and enter the tested endpoint, model %q, and %d dimensions. Enter credentials there if required.
+Choose Save and apply, then review and confirm changes to the embedding destination.
+`, c.BaseURL("/settings"), probe.EmbeddingModel, probe.Dimensions); err != nil {
+		return err
+	}
+	locked := false
+	for _, path := range []string{"enable", "embedding_endpoint", "embedding_model", "dimensions", "api_key", "headers"} {
+		path = "semantic_search." + path
+		var message string
+		switch source := c.Source(path); source.Kind {
+		case "file":
+			message = fmt.Sprintf("%s is managed in the main configuration at %q.", path, source.Name)
+		case "environment":
+			message = fmt.Sprintf("%s is managed by %s.", path, source.Name)
+		}
+		if message != "" {
+			locked = true
+			if _, err := fmt.Fprintln(out, message); err != nil {
 				return err
 			}
 		}
 	}
+	if locked {
+		if _, err := fmt.Fprintln(out, "Update locked settings in their source, then reload or restart Nogon. See https://nogon.eu/docs/configuration#semantic-search"); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintln(out, "After enabling semantic search or changing the endpoint, model, dimensions, or document chunk settings, run nogon reindex to build embeddings for existing documents. In the search Actions menu, turn on Use semantic search.")
+	return err
 }
 
 func setupAnswer(in *bufio.Reader, out io.Writer, prompt string) (string, error) {

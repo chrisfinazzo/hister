@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/asciimoo/nogon/config"
 
@@ -286,15 +287,16 @@ func TestSetupSemanticProbeUsesOnlyConsentedSample(t *testing.T) {
 	for _, tc := range []struct {
 		name, inputs, outcome, response string
 		status                          int
-		request                         bool
+		request, keyPrompt              bool
 	}{
 		{name: "skipped step", inputs: "\n", outcome: "Semantic search is disabled"},
 		{name: "declined request", inputs: "no\nno\n", outcome: "Embedding probe skipped"},
-		{name: "matched dimensions", inputs: "yes\nyes\n", outcome: "Embedding probe passed with 3 dimensions", response: `{"data":[{"embedding":[1,2,3]}]}`, status: http.StatusOK, request: true},
-		{name: "wrong dimensions", inputs: "yes\nyes\n", outcome: "expected 3, got 2", response: `{"data":[{"embedding":[1,2]}]}`, status: http.StatusOK, request: true},
-		{name: "unauthorized", inputs: "yes\nyes\n", outcome: "Embedding service rejected authentication", response: "private-probe-key", status: http.StatusUnauthorized, request: true},
-		{name: "timeout", inputs: "yes\nyes\n", outcome: "Embedding probe timed out", request: true},
-		{name: "redirect", inputs: "yes\nyes\n", outcome: "HTTP 307", response: "private-probe-key", status: http.StatusTemporaryRedirect, request: true},
+		{name: "declined with API key", inputs: "yes\nno\n", outcome: "Embedding probe skipped", keyPrompt: true},
+		{name: "matched dimensions", inputs: "yes\nyes\n", outcome: "Embedding probe passed with 3 dimensions", response: `{"data":[{"embedding":[1,2,3]}]}`, status: http.StatusOK, request: true, keyPrompt: true},
+		{name: "wrong dimensions", inputs: "yes\nyes\n", outcome: "expected 3, got 2", response: `{"data":[{"embedding":[1,2]}]}`, status: http.StatusOK, request: true, keyPrompt: true},
+		{name: "unauthorized", inputs: "yes\nyes\n", outcome: "Embedding service rejected authentication", response: "private-probe-key", status: http.StatusUnauthorized, request: true, keyPrompt: true},
+		{name: "timeout", inputs: "yes\nyes\n", outcome: "Embedding probe timed out", request: true, keyPrompt: true},
+		{name: "redirect", inputs: "yes\nyes\n", outcome: "HTTP 307", response: "private-probe-key", status: http.StatusTemporaryRedirect, request: true, keyPrompt: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := setupTestHome(t)
@@ -319,6 +321,9 @@ func TestSetupSemanticProbeUsesOnlyConsentedSample(t *testing.T) {
 					return nil, errors.New("unexpected request")
 				}
 				requested = true
+				if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > 10*time.Second {
+					t.Error("embedding probe did not impose a short deadline")
+				}
 				if r.Header.Get("Authorization") != "Bearer private-probe-key" {
 					t.Error("probe did not use the explicitly entered credential")
 				}
@@ -340,10 +345,10 @@ func TestSetupSemanticProbeUsesOnlyConsentedSample(t *testing.T) {
 				input += "yes\n" + endpoint + "\nprobe-model\n3\n"
 			}
 			out, err := executeSetup(t, strings.NewReader(input+tc.inputs))
-			if err != nil || requested != tc.request || prompted != tc.request || !strings.Contains(out, tc.outcome) || strings.Contains(out, "private-probe-key") {
+			if err != nil || requested != tc.request || prompted != tc.keyPrompt || !strings.Contains(out, tc.outcome) || strings.Contains(out, "private-probe-key") {
 				t.Fatalf("unexpected probe result, requested %t, key prompted %t: %v\n%s", requested, prompted, err, out)
 			}
-			if tc.request && tc.status == http.StatusOK && tc.name == "matched dimensions" {
+			if tc.name == "matched dimensions" {
 				for _, want := range []string{"Instance settings", "Save and apply", "semantic_search.embedding_model", "main configuration", "nogon reindex", "Use semantic search"} {
 					if !strings.Contains(out, want) {
 						t.Errorf("successful probe omitted %q: %s", want, out)
@@ -352,6 +357,61 @@ func TestSetupSemanticProbeUsesOnlyConsentedSample(t *testing.T) {
 			}
 			if raw, err := os.ReadFile(filename); err != nil || string(raw) != original {
 				t.Fatalf("probe changed configuration: %v", err)
+			}
+		})
+	}
+}
+
+func TestSetupSemanticProbeKeepsSavedCredentialsAtTheirEndpoint(t *testing.T) {
+	for _, sameEndpoint := range []bool{false, true} {
+		name := "different endpoint"
+		if sameEndpoint {
+			name = "same endpoint"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := setupTestHome(t)
+			const savedEndpoint = "https://embeddings.example.test/v1/embeddings?api-version=private-query-value"
+			const newEndpoint = "https://other.example.test/v1/embeddings"
+			writeSetupTestFile(t, filepath.Join(dir, "config.yml"), "semantic_search:\n  enable: true\n  embedding_endpoint: "+savedEndpoint+"\n  dimensions: 3\n  api_key: private-saved-key\n  headers:\n    X-Embedding-Auth: private-header-value\n")
+			t.Setenv("NOGON__SEMANTIC_SEARCH__EMBEDDING_MODEL", "saved-model")
+			transport := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = transport })
+			endpoint, input := newEndpoint, newEndpoint+"\n\n\nno\nyes\n"
+			if sameEndpoint {
+				endpoint, input = savedEndpoint, "\n\n\nyes\nyes\n"
+			}
+			var requested bool
+			http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet && r.URL.String() == "http://127.0.0.1:4433/api/config" {
+					return setupConfigResponse(`{"authMode":"none"}`), nil
+				}
+				if r.Method != http.MethodPost || r.URL.String() != endpoint {
+					t.Error("probe targeted an unexpected endpoint")
+					return nil, errors.New("unexpected request")
+				}
+				requested = true
+				wantKey, wantHeader := "", ""
+				if sameEndpoint {
+					wantKey, wantHeader = "Bearer private-saved-key", "private-header-value"
+				}
+				if r.Header.Get("Authorization") != wantKey || r.Header.Get("X-Embedding-Auth") != wantHeader {
+					t.Error("probe used the wrong credentials for the selected endpoint")
+				}
+				return setupConfigResponse(`{"data":[{"embedding":[1,2,3]}]}`), nil
+			})
+			out, err := executeSetup(t, strings.NewReader("yes\nyes\nyes\n"+input))
+			if err != nil || !requested {
+				t.Fatalf("setup did not test the selected endpoint: %v", err)
+			}
+			for _, want := range []string{"Semantic search is enabled", "query parameters hidden", "NOGON__SEMANTIC_SEARCH__EMBEDDING_MODEL", "Embedding probe passed"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("setup did not show %q", want)
+				}
+			}
+			for _, secret := range []string{"private-query-value", "private-saved-key", "private-header-value"} {
+				if strings.Contains(out, secret) {
+					t.Error("setup disclosed an embedding credential")
+				}
 			}
 		})
 	}
