@@ -87,20 +87,7 @@ Press Enter to accept the default shown in brackets. When several answers are li
 		if _, err := fmt.Fprintln(out, cliInfoStyle.Render("Using the existing installation.")); err != nil {
 			return err
 		}
-		remote, err := checkSetupReachability(ctx, out, c)
-		if err != nil {
-			return err
-		}
-		if remote == nil {
-			if err := showSetupStartup(out, c, selected, false); err != nil {
-				return err
-			}
-		} else if note := setupConfigPathWarning(selected); note != "" {
-			if _, err := fmt.Fprintln(out, note, "On the next startup, use "+cliInfoStyle.Render("nogon listen --config")+" followed by the config path shown above."); err != nil {
-				return err
-			}
-		}
-		return setupBrowser(ctx, in, out, c, remote, setupRetryConnectionPrompt)
+		return setupExisting(ctx, in, out, c, selected)
 	}
 
 	destination, err := filepath.Abs(filename)
@@ -175,7 +162,7 @@ Press Enter to accept the default shown in brackets. When several answers are li
 	if err := showSetupStartup(out, draft, destination, sharedURL != ""); err != nil {
 		return err
 	}
-	return setupBrowser(ctx, in, out, draft, nil, "Check the connection at the browser URL shown above?")
+	return setupBrowser(ctx, in, out, draft)
 }
 
 func promptSetupAccess(in *bufio.Reader, out io.Writer) (string, error) {
@@ -461,20 +448,113 @@ func showSetupAdmin(out io.Writer, c *config.Config, freshShared, explicitConfig
 
 const setupRetryConnectionPrompt = "Retry the connection check?"
 
-func setupBrowser(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config, remote *client.ServerConfig, prompt string) error {
+func setupExisting(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config, filename string) error {
+	for {
+		if _, err := fmt.Fprint(out, `
+1. Check server access
+2. Verify your first search
+3. Set up the browser extension
+4. Set up semantic search
+`); err != nil {
+			return err
+		}
+		choice, err := setupAnswer(in, out, "Choose a setup step [Enter to finish] ")
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch choice {
+		case "":
+			return nil
+		case "1":
+			err = setupExistingAccess(ctx, in, out, c, filename)
+		case "2", "3":
+			err = guideExistingSetupBrowser(ctx, in, out, c, filename, choice == "3")
+		case "4":
+			err = setupSemanticSearch(ctx, in, out, c)
+		default:
+			_, err = fmt.Fprintln(out, cliErrorStyle.Render("Enter a number from the menu."))
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func setupExistingAccess(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config, filename string) error {
+	remote, err := checkExistingSetupServer(ctx, out, c, filename)
+	if err != nil {
+		return err
+	}
+	remote, err = waitForSetupAccess(ctx, in, out, c, remote, setupRetryConnectionPrompt)
+	if err != nil || remote != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, cliInfoStyle.Render("Access verification pending."))
+	return err
+}
+
+func guideExistingSetupBrowser(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config, filename string, extensionOnly bool) error {
+	remote, err := checkExistingSetupServer(ctx, out, c, filename)
+	if err != nil || remote == nil {
+		return err
+	}
+	allowed, err := checkSetupBrowserPolicy(out, c, remote)
+	if err != nil || !allowed {
+		return err
+	}
+	if extensionOnly {
+		return showSetupBrowserExtension(out, c, remote.AuthMode)
+	}
+	_, err = verifySetupFirstSearch(in, out, c, false)
+	return err
+}
+
+func checkExistingSetupServer(ctx context.Context, out io.Writer, c *config.Config, filename string) (*client.ServerConfig, error) {
+	remote, err := checkSetupReachability(ctx, out, c)
+	if err != nil {
+		return nil, err
+	}
+	if remote == nil {
+		return nil, showSetupStartup(out, c, filename, false)
+	}
+	if note := setupConfigPathWarning(filename); note != "" {
+		_, err = fmt.Fprintln(out, note, "On the next startup, use "+cliInfoStyle.Render("nogon listen --config")+" followed by the config path shown above.")
+	}
+	return remote, err
+}
+
+func setupBrowser(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config) error {
+	remote, err := waitForSetupAccess(ctx, in, out, c, nil, "Check the connection at the browser URL shown above?")
+	if err != nil {
+		return err
+	}
+	if remote == nil {
+		_, err := fmt.Fprintln(out, cliInfoStyle.Render("Access verification pending. First search pending."), "Rerun setup to continue.")
+		return err
+	}
+	if err := showSetupBrowserExtension(out, c, remote.AuthMode); err != nil {
+		return err
+	}
+	confirmed, err := verifySetupFirstSearch(in, out, c, true)
+	if err != nil || !confirmed {
+		return err
+	}
+	return setupSemanticSearch(ctx, in, out, c)
+}
+
+func waitForSetupAccess(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config, remote *client.ServerConfig, prompt string) (*client.ServerConfig, error) {
 	for {
 		if remote == nil {
 			check, err := confirmSetup(in, out, prompt, true)
-			if err != nil {
-				return err
-			}
-			if !check {
-				_, err := fmt.Fprintln(out, cliInfoStyle.Render("Access verification pending. First search pending."), "Rerun setup to continue.")
-				return err
+			if err != nil || !check {
+				return nil, err
 			}
 			remote, err = checkSetupReachability(ctx, out, c)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			prompt = setupRetryConnectionPrompt
 			if remote == nil {
@@ -483,14 +563,10 @@ func setupBrowser(ctx context.Context, in *bufio.Reader, out io.Writer, c *confi
 		}
 		verified, err := verifySetupAccess(ctx, in, out, c, remote)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if verified {
-			confirmed, err := verifySetupFirstSearch(in, out, c, remote.AuthMode)
-			if err != nil || !confirmed {
-				return err
-			}
-			return setupSemanticSearch(ctx, in, out, c)
+			return remote, nil
 		}
 		remote = nil
 	}
@@ -510,18 +586,26 @@ func checkSetupReachability(ctx context.Context, out io.Writer, c *config.Config
 	return remote, err
 }
 
-func verifySetupAccess(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config, remote *client.ServerConfig) (bool, error) {
+func checkSetupBrowserPolicy(out io.Writer, c *config.Config, remote *client.ServerConfig) (bool, error) {
 	if c.App.UserHandling && !c.App.Public && (remote.AuthMode != "user" || remote.Public) {
 		_, err := fmt.Fprintln(out, cliErrorStyle.Render("This URL must serve a private instance with individual user accounts."), "Check the proxy and the config used by the running server.")
+		return false, err
+	}
+	if remote.AuthMode != "none" && !setupSecureURL(c.BaseURL("")) {
+		_, err := fmt.Fprintln(out, cliErrorStyle.Render("Use HTTPS at the browser URL before signing in over the network."))
+		return false, err
+	}
+	return true, nil
+}
+
+func verifySetupAccess(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config, remote *client.ServerConfig) (bool, error) {
+	allowed, err := checkSetupBrowserPolicy(out, c, remote)
+	if err != nil || !allowed {
 		return false, err
 	}
 	if remote.AuthMode == "none" {
 		_, err := fmt.Fprintln(out, "Anyone who can reach this server can use it without signing in.")
 		return true, err
-	}
-	if !setupSecureURL(c.BaseURL("")) {
-		_, err := fmt.Fprintln(out, cliErrorStyle.Render("Use HTTPS at the browser URL before verifying sign in over the network."))
-		return false, err
 	}
 	if c.App.AccessToken != "" {
 		useToken, err := confirmSetup(in, out, "Check the configured access token at this URL?", false)
@@ -603,7 +687,7 @@ func confirmSetupBrowserSignIn(in *bufio.Reader, out io.Writer, mode string) (bo
 	return true, err
 }
 
-func verifySetupFirstSearch(in *bufio.Reader, out io.Writer, c *config.Config, authMode string) (bool, error) {
+func showSetupBrowserExtension(out io.Writer, c *config.Config, authMode string) error {
 	auth := "Leave Access Token blank and choose Save Settings."
 	switch authMode {
 	case "token":
@@ -613,7 +697,7 @@ func verifySetupFirstSearch(in *bufio.Reader, out io.Writer, c *config.Config, a
 You can also enter a personal access token and choose Save Settings.
 Keep Submit as public documents off to save the page to your account.`
 	}
-	if _, err := fmt.Fprintf(out, `
+	_, err := fmt.Fprintf(out, `
 Open Nogon at %s.
 Install the browser extension using %s
 The extension sends the rendered page, including content visible while signed in, to your Nogon server.
@@ -621,14 +705,28 @@ Turn off Automatic indexing in the extension popup before opening your test page
 In the extension options, set Server URL to %s.
 %s
 Open a page you want to keep, then select %s in the extension popup.
+`, cliInfoStyle.Render(c.BaseURL("")), cliInfoStyle.Render("https://nogon.eu/docs/browser-extension"),
+		cliInfoStyle.Render(c.BaseURL("")), auth, cliBoldStyle.Render("Index this page now"))
+	return err
+}
 
-Without the extension, use %s at %s.
+func verifySetupFirstSearch(in *bufio.Reader, out io.Writer, c *config.Config, includedExtension bool) (bool, error) {
+	intro := "If Nogon requires sign in, sign in before saving and searching.\nUse"
+	pending := cliInfoStyle.Render("First search pending.")
+	retry := `If the server requires sign in, search with the account or token that saved the page.
+If the page was skipped, choose another page. After saving, give Nogon a moment to finish indexing and search again.
+`
+	if includedExtension {
+		intro = "Without the extension, use"
+		pending += " Rerun setup when you are ready to try again."
+		retry = "If the extension shows Server unreachable, check its Server URL and use Retry when Nogon is running.\n" + retry
+	}
+	if _, err := fmt.Fprintf(out, `
+%s %s at %s.
 Enter a page URL and a title or text you want to search for, then choose Save. Nogon stores the fields you enter.
 
 Search Nogon for a distinctive phrase from the saved title or text and look for the matching URL.
-`, cliInfoStyle.Render(c.BaseURL("")), cliInfoStyle.Render("https://nogon.eu/docs/browser-extension"),
-		cliInfoStyle.Render(c.BaseURL("")), auth, cliBoldStyle.Render("Index this page now"),
-		cliBoldStyle.Render("Add a page"), cliInfoStyle.Render(c.BaseURL("/add"))); err != nil {
+`, intro, cliBoldStyle.Render("Add a page"), cliInfoStyle.Render(c.BaseURL("/add"))); err != nil {
 		return false, err
 	}
 	for {
@@ -643,13 +741,10 @@ Search Nogon for a distinctive phrase from the saved title or text and look for 
 			_, err := fmt.Fprintln(out, cliSuccessStyle.Render("First search confirmed."))
 			return true, err
 		case "skip", "no", "n":
-			_, err := fmt.Fprintln(out, cliInfoStyle.Render("First search pending."), "Rerun setup when you are ready to try again.")
+			_, err := fmt.Fprintln(out, pending)
 			return false, err
 		case "retry", "r":
-			if _, err := fmt.Fprint(out, `If the extension shows Server unreachable, check its Server URL and use Retry when Nogon is running.
-If the server requires sign in, search with the account or token that saved the page.
-If the page was skipped, choose another page. After saving, give Nogon a moment to finish indexing and search again.
-`); err != nil {
+			if _, err := fmt.Fprint(out, retry); err != nil {
 				return false, err
 			}
 		default:

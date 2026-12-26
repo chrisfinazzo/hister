@@ -149,7 +149,7 @@ func TestSetupSavesPrivateSharedConfigurationAndGuidesFirstAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("resume bootstrap", func(t *testing.T) {
-		out, err := executeSetup(t, strings.NewReader("no\n"), "--config", filename)
+		out, err := executeSetup(t, strings.NewReader("1\nno\n"), "--config", filename)
 		if err != nil || !strings.Contains(out, "existing administrator account") || !strings.Contains(out, "nogon user create --offline --admin") {
 			t.Fatalf("setup did not explain how to resume bootstrap: %v, %s", err, out)
 		}
@@ -211,7 +211,7 @@ func TestSetupRejectsConflictingAccessOverrides(t *testing.T) {
 	}
 }
 
-func TestSetupAutomaticallyChecksExistingServer(t *testing.T) {
+func TestSetupChecksExistingServerAccessOnRequest(t *testing.T) {
 	dir := setupTestHome(t)
 	const baseURL = "http://127.0.0.1:4433/library"
 	filename := filepath.Join(dir, "settings", "nogon.yml")
@@ -229,7 +229,7 @@ func TestSetupAutomaticallyChecksExistingServer(t *testing.T) {
 		}
 		return setupConfigResponse(`{"authMode":"none"}`), nil
 	})
-	out, err := executeSetup(t, strings.NewReader(""), "--config", filename)
+	out, err := executeSetup(t, strings.NewReader("1\n"), "--config", filename)
 	if err != nil || requests != 1 {
 		t.Fatalf("setup made %d reachability requests, err=%v", requests, err)
 	}
@@ -243,8 +243,11 @@ func TestSetupAutomaticallyChecksExistingServer(t *testing.T) {
 	if !strings.Contains(plain, "default config search") || !strings.Contains(plain, "nogon listen --config") {
 		t.Errorf("setup did not explain how to use the config on the next startup: %q", plain)
 	}
-	if !strings.Contains(out, "Did the matching URL appear?") {
-		t.Errorf("setup did not proceed to the first search: %q", out)
+	if strings.Contains(plain, "Did the matching URL appear?") || strings.Contains(plain, "Test an embedding service now?") {
+		t.Errorf("access check started an unrelated setup step: %q", plain)
+	}
+	if strings.Count(plain, "Choose a setup step") != 2 {
+		t.Errorf("setup did not return to the menu after checking access: %q", plain)
 	}
 }
 
@@ -275,7 +278,7 @@ func TestSetupChecksAuthenticatedAccessAtSharedBrowserURL(t *testing.T) {
 		}
 		return setupConfigResponse(`{"authMode":"user","authenticated":true,"canConfigure":true}`), nil
 	})
-	out, err := executeSetup(t, strings.NewReader("\nyes\n"))
+	out, err := executeSetup(t, strings.NewReader("1\n\nyes\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,11 +289,6 @@ func TestSetupChecksAuthenticatedAccessAtSharedBrowserURL(t *testing.T) {
 	}
 	if requests != 3 || strings.Contains(out, "private-setup-token") {
 		t.Errorf("unexpected access check, %d requests: %s", requests, out)
-	}
-	for _, want := range []string{"Authenticate with Browser Session", "personal access token", "Keep Submit as public documents off", "First search pending"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("setup did not explain %q for the shared installation: %s", want, out)
-		}
 	}
 	if raw, err := os.ReadFile(filename); err != nil || string(raw) != yaml {
 		t.Fatalf("setup changed the existing config: %v", err)
@@ -334,7 +332,7 @@ func TestSetupSeparatesReachabilityFromSignIn(t *testing.T) {
 					Header:     http.Header{"Location": {"https://other.example.test/"}},
 				}, nil
 			})
-			out, err := executeSetup(t, strings.NewReader(tc.input))
+			out, err := executeSetup(t, strings.NewReader("1\n"+tc.input))
 			if err != nil || !strings.Contains(out, "Nogon server is reachable") || !strings.Contains(out, tc.wantedOutput) {
 				t.Fatalf("unexpected access check: %v, %s", err, out)
 			}
@@ -348,16 +346,16 @@ func TestSetupSeparatesReachabilityFromSignIn(t *testing.T) {
 	}
 }
 
-func TestSetupGuidesFirstSearchAfterAccessCheck(t *testing.T) {
+func TestSetupGuidesFirstSearchOnRequest(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, authMode string
 		retry, confirmed      bool
 	}{
-		{name: "unrelated server", input: "no\n"},
+		{name: "unrelated server"},
 		{name: "reachable server only", authMode: "none"},
 		{name: "skipped search", authMode: "none", input: "skip\n"},
 		{name: "unfinished confirmation", authMode: "none", input: "yes"},
-		{name: "search confirmed after retry", authMode: "none", input: "retry\nyes\n", retry: true, confirmed: true},
+		{name: "search confirmed after retry", authMode: "user", input: "retry\nyes\n", retry: true, confirmed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := setupTestHome(t)
@@ -373,7 +371,7 @@ func TestSetupGuidesFirstSearchAfterAccessCheck(t *testing.T) {
 				}
 				return setupConfigResponse(`{"authMode":"` + tc.authMode + `"}`), nil
 			})
-			out, err := executeSetup(t, strings.NewReader(tc.input))
+			out, err := executeSetup(t, strings.NewReader("2\n"+tc.input))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -381,7 +379,7 @@ func TestSetupGuidesFirstSearchAfterAccessCheck(t *testing.T) {
 				t.Errorf("unexpected number of connection requests: %d", requests)
 			}
 			if tc.authMode == "" {
-				for _, want := range []string{"Response is not a supported Nogon configuration.", "Run nogon listen", "Retry the connection check?", "Access verification pending"} {
+				for _, want := range []string{"Response is not a supported Nogon configuration.", "Run nogon listen", "Choose a setup step"} {
 					if !strings.Contains(out, want) {
 						t.Errorf("setup did not report %q: %s", want, out)
 					}
@@ -390,23 +388,58 @@ func TestSetupGuidesFirstSearchAfterAccessCheck(t *testing.T) {
 					t.Errorf("setup accepted a response from an unrelated server: %s", out)
 				}
 			} else {
-				for _, want := range []string{"Nogon server is reachable", "https://nogon.eu/docs/browser-extension", "rendered page", "Automatic indexing", "Index this page now", "Add a page", baseURL + "/add", "title or text", "matching URL"} {
+				for _, want := range []string{"Nogon server is reachable", "Add a page", baseURL + "/add", "title or text", "matching URL"} {
 					if !strings.Contains(out, want) {
 						t.Errorf("setup did not explain %q: %s", want, out)
 					}
 				}
-				privacyNote, _, _ := strings.Cut(out, "Index this page now")
-				if !strings.Contains(privacyNote, "content visible while signed in") || !strings.Contains(privacyNote, "Turn off Automatic indexing") {
-					t.Errorf("setup prompted capture before explaining privacy controls: %s", out)
+				for _, unwanted := range []string{"Install the browser extension", "Did you verify sign in", "Test an embedding service now?"} {
+					if strings.Contains(out, unwanted) {
+						t.Errorf("first search started an unrelated step %q: %s", unwanted, out)
+					}
 				}
 			}
-			if strings.Contains(out, "First search confirmed") != tc.confirmed || strings.Contains(out, "First search pending") == tc.confirmed {
+			wantPending := tc.authMode != "" && !tc.confirmed
+			if strings.Contains(out, "First search confirmed") != tc.confirmed || strings.Contains(out, "First search pending") != wantPending {
 				t.Errorf("setup reported the wrong first search status: %s", out)
 			}
 			if strings.Contains(out, "If the page was skipped") != tc.retry {
 				t.Errorf("setup gave unexpected retry guidance: %s", out)
 			}
 		})
+	}
+}
+
+func TestSetupGuidesBrowserExtensionOnRequest(t *testing.T) {
+	dir := setupTestHome(t)
+	const baseURL = "https://search.example.test/library"
+	writeSetupTestFile(t, filepath.Join(dir, "config.yml"), "app:\n  user_handling: true\n  access_token: private-setup-token\nserver:\n  base_url: "+baseURL+"\n")
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.String() != baseURL+"/api/config" || r.Header.Get("X-Access-Token") != "" {
+			t.Errorf("unexpected browser extension setup request: %s %s", r.Method, r.URL)
+		}
+		return setupConfigResponse(`{"authMode":"user"}`), nil
+	})
+	out, err := executeSetup(t, strings.NewReader("9\n3\n\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Enter a number from the menu.", "https://nogon.eu/docs/browser-extension", "set Server URL to " + baseURL, "Authenticate with Browser Session", "personal access token", "Keep Submit as public documents off"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("browser extension setup omitted %q: %s", want, out)
+		}
+	}
+	privacyNote, afterCapture, found := strings.Cut(out, "Index this page now")
+	if !found || !strings.Contains(privacyNote, "content visible while signed in") || !strings.Contains(privacyNote, "Turn off Automatic indexing") {
+		t.Errorf("setup did not explain privacy controls before prompting capture: %s", out)
+	}
+	if !strings.Contains(afterCapture, "Choose a setup step") {
+		t.Errorf("setup did not return to the menu after browser extension instructions: %s", out)
+	}
+	for _, unwanted := range []string{"private-setup-token", "Check the configured access token", "Did you verify sign in", "Did the matching URL appear?", "Test an embedding service now?"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("browser extension setup showed unexpected text %q: %s", unwanted, out)
+		}
 	}
 }
 
@@ -427,7 +460,6 @@ func TestSetupSemanticProbeUsesOnlyConsentedSample(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := setupTestHome(t)
-			const serverURL = "http://127.0.0.1:4433"
 			const endpoint = "https://embeddings.example.test/v1/embeddings"
 			const original = "semantic_search:\n  embedding_model: previous-model\n"
 			filename := filepath.Join(dir, "config.yml")
@@ -440,11 +472,8 @@ func TestSetupSemanticProbeUsesOnlyConsentedSample(t *testing.T) {
 				return "private-probe-key", nil
 			}
 			http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if r.Method == http.MethodGet && r.URL.String() == serverURL+"/api/config" {
-					return setupConfigResponse(`{"authMode":"none"}`), nil
-				}
 				if r.Method != http.MethodPost || r.URL.String() != endpoint || !tc.request {
-					t.Errorf("unexpected request after first search: %s %s", r.Method, r.URL)
+					t.Errorf("unexpected request during semantic search setup: %s %s", r.Method, r.URL)
 					return nil, errors.New("unexpected request")
 				}
 				requested = true
@@ -467,13 +496,16 @@ func TestSetupSemanticProbeUsesOnlyConsentedSample(t *testing.T) {
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.response)), Header: http.Header{"Location": {"https://other.example.test/"}}}, nil
 			})
 
-			input := "yes\n"
+			input := "4\n"
 			if tc.name != "skipped step" {
 				input += "yes\n" + endpoint + "\nprobe-model\n3\n"
 			}
 			out, err := executeSetup(t, strings.NewReader(input+tc.inputs))
 			if err != nil || requested != tc.request || prompted != tc.keyPrompt || !strings.Contains(out, tc.outcome) || strings.Contains(out, "private-probe-key") {
 				t.Fatalf("unexpected probe result, requested %t, key prompted %t: %v\n%s", requested, prompted, err, out)
+			}
+			if strings.Contains(out, "Did the matching URL appear?") || strings.Contains(out, "Did you verify sign in") {
+				t.Errorf("semantic search required an unrelated setup step: %s", out)
 			}
 			if tc.name == "matched dimensions" {
 				for _, want := range []string{"Instance settings", "Save and apply", "semantic_search.embedding_model", "main configuration", "nogon reindex", "Use semantic search"} {
@@ -509,9 +541,6 @@ func TestSetupSemanticProbeKeepsSavedCredentialsAtTheirEndpoint(t *testing.T) {
 			}
 			var requested bool
 			http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if r.Method == http.MethodGet && r.URL.String() == "http://127.0.0.1:4433/api/config" {
-					return setupConfigResponse(`{"authMode":"none"}`), nil
-				}
 				if r.Method != http.MethodPost || r.URL.String() != endpoint {
 					t.Error("probe targeted an unexpected endpoint")
 					return nil, errors.New("unexpected request")
@@ -526,7 +555,7 @@ func TestSetupSemanticProbeKeepsSavedCredentialsAtTheirEndpoint(t *testing.T) {
 				}
 				return setupConfigResponse(`{"data":[{"embedding":[1,2,3]}]}`), nil
 			})
-			out, err := executeSetup(t, strings.NewReader("yes\nyes\n"+input))
+			out, err := executeSetup(t, strings.NewReader("4\nyes\n"+input))
 			if err != nil || !requested {
 				t.Fatalf("setup did not test the selected endpoint: %v", err)
 			}
@@ -641,13 +670,19 @@ func TestSetupAcceptsDefaultAndRestartsWithoutWriting(t *testing.T) {
 			t.Errorf("setup with defaults did not report %q: %s", want, out)
 		}
 	}
+	if strings.Contains(out, "Choose a setup step") {
+		t.Errorf("setup interrupted the first launch walkthrough with the menu: %s", out)
+	}
 	if raw, err := os.ReadFile(filename); err != nil || string(raw) != "{}\n" {
 		t.Fatalf("config with defaults = %q, %v", raw, err)
 	}
 	t.Run("rerun", func(t *testing.T) {
-		out, err := executeSetup(t, strings.NewReader(""))
-		if err != nil || !strings.Contains(out, "Using the existing installation") || strings.Contains(out, "Save this configuration?") {
+		out, err := executeSetup(t, strings.NewReader("\n"))
+		if err != nil || !strings.Contains(out, "Using the existing installation") || !strings.Contains(out, "Choose a setup step") || strings.Contains(out, "Save this configuration?") {
 			t.Fatalf("rerun = %v, output = %q", err, out)
+		}
+		if requests != 1 {
+			t.Errorf("rerun contacted the server without a menu selection: %d total requests", requests)
 		}
 		if raw, err := os.ReadFile(filename); err != nil || string(raw) != "{}\n" {
 			t.Fatalf("rerun changed existing config: %q, %v", raw, err)
@@ -688,7 +723,7 @@ func TestSetupPreservesDiscoveredInstallations(t *testing.T) {
 			for filename, content := range files {
 				writeSetupTestFile(t, filename, content)
 			}
-			out, err := executeSetup(t, strings.NewReader("\nyes\n"))
+			out, err := executeSetup(t, strings.NewReader(""))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -721,7 +756,7 @@ func TestSetupPreservesAnExistingDatabaseOutsideTheDataDirectory(t *testing.T) {
 	writeSetupTestFile(t, database, "existing database")
 	t.Setenv("NOGON__SERVER__DATABASE", database)
 	filename := filepath.Join(dir, "config.yml")
-	out, err := executeSetup(t, strings.NewReader("\nyes\n"))
+	out, err := executeSetup(t, strings.NewReader(""))
 	if err != nil || !strings.Contains(out, "Using the existing installation") || strings.Contains(out, "Save this configuration?") {
 		t.Fatalf("setup = %v, output = %q, want existing installation", err, out)
 	}
