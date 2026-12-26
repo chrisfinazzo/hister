@@ -72,6 +72,8 @@ func setupConfiguration(ctx context.Context, in *bufio.Reader, out io.Writer) er
 Watched folders are read and processed on the server. Choosing a data directory does not enable folder watching.
 CLI file imports extract content on the computer running the command and send prepared document fields to the server.
 
+Press Enter to accept the default shown in brackets. When several answers are listed, the default is capitalized.
+
 `); err != nil {
 		return err
 	}
@@ -157,7 +159,7 @@ CLI file imports extract content on the computer running the command and send pr
 	if err := showSetupConfig(out, draft, destination); err != nil {
 		return err
 	}
-	save, err := confirmSetup(in, out, "Save this configuration? [y/N] ")
+	save, err := confirmSetup(in, out, "Save this configuration?", true)
 	if err != nil {
 		return err
 	}
@@ -173,7 +175,7 @@ CLI file imports extract content on the computer running the command and send pr
 	if err := showSetupStartup(out, draft, destination, sharedURL != ""); err != nil {
 		return err
 	}
-	return setupBrowser(ctx, in, out, draft, nil, "Check the connection at the browser URL shown above? [y/N] ")
+	return setupBrowser(ctx, in, out, draft, nil, "Check the connection at the browser URL shown above?")
 }
 
 func promptSetupAccess(in *bufio.Reader, out io.Writer) (string, error) {
@@ -186,10 +188,14 @@ func promptSetupAccess(in *bufio.Reader, out io.Writer) (string, error) {
 		case "", "personal", "p":
 			return "", nil
 		case "shared", "s":
-			return promptSetupSharedURL(in, out)
-		}
-		if _, err := fmt.Fprintln(out, cliErrorStyle.Render("Enter personal or shared.")); err != nil {
-			return "", err
+			address, err := promptSetupSharedURL(in, out)
+			if err != nil || address != "" {
+				return address, err
+			}
+		default:
+			if _, err := fmt.Fprintln(out, cliErrorStyle.Render("Enter personal or shared.")); err != nil {
+				return "", err
+			}
 		}
 	}
 }
@@ -199,8 +205,8 @@ func promptSetupSharedURL(in *bufio.Reader, out io.Writer) (string, error) {
 		return "", err
 	}
 	for {
-		answer, err := setupAnswer(in, out, "HTTPS address users will open in their browser, including any path prefix ")
-		if err != nil {
+		answer, err := setupAnswer(in, out, "HTTPS address users will open in their browser, including any path prefix [Enter to go back] ")
+		if err != nil || answer == "" {
 			return "", err
 		}
 		u, err := url.Parse(answer)
@@ -453,12 +459,12 @@ func showSetupAdmin(out io.Writer, c *config.Config, freshShared, explicitConfig
 	return err
 }
 
-const setupRetryConnectionPrompt = "Retry the connection check? [y/N] "
+const setupRetryConnectionPrompt = "Retry the connection check?"
 
 func setupBrowser(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config, remote *client.ServerConfig, prompt string) error {
 	for {
 		if remote == nil {
-			check, err := confirmSetup(in, out, prompt)
+			check, err := confirmSetup(in, out, prompt, true)
 			if err != nil {
 				return err
 			}
@@ -518,7 +524,7 @@ func verifySetupAccess(ctx context.Context, in *bufio.Reader, out io.Writer, c *
 		return false, err
 	}
 	if c.App.AccessToken != "" {
-		useToken, err := confirmSetup(in, out, "Check the configured access token at this URL? [y/N] ")
+		useToken, err := confirmSetup(in, out, "Check the configured access token at this URL?", false)
 		if err != nil {
 			return false, err
 		}
@@ -589,7 +595,7 @@ func confirmSetupBrowserSignIn(in *bufio.Reader, out io.Writer, mode string) (bo
 	if _, err := fmt.Fprintln(out, instruction); err != nil {
 		return false, err
 	}
-	confirmed, err := confirmSetup(in, out, "Did you verify sign in in your browser? [y/N] ")
+	confirmed, err := confirmSetup(in, out, "Did you verify sign in in your browser?", true)
 	if err != nil || !confirmed {
 		return false, err
 	}
@@ -626,17 +632,17 @@ Search Nogon for a distinctive phrase from the saved title or text and look for 
 		return false, err
 	}
 	for {
-		answer, err := setupAnswer(in, out, "Did the matching URL appear? [yes/retry/skip] ")
+		answer, err := setupAnswer(in, out, "Did the matching URL appear? [YES/retry/skip] ")
 		if errors.Is(err, io.EOF) {
 			answer = "skip"
 		} else if err != nil {
 			return false, err
 		}
 		switch strings.ToLower(answer) {
-		case "yes", "y":
+		case "", "yes", "y":
 			_, err := fmt.Fprintln(out, cliSuccessStyle.Render("First search confirmed."))
 			return true, err
-		case "", "skip", "no", "n":
+		case "skip", "no", "n":
 			_, err := fmt.Fprintln(out, cliInfoStyle.Render("First search pending."), "Rerun setup when you are ready to try again.")
 			return false, err
 		case "retry", "r":
@@ -662,7 +668,7 @@ func setupSemanticSearch(ctx context.Context, in *bufio.Reader, out io.Writer, c
 	if _, err := fmt.Fprintf(out, "\nSemantic search is %s in the current configuration. Review it in Instance settings at %s\n", status, cliInfoStyle.Render(c.BaseURL("/settings"))); err != nil {
 		return err
 	}
-	test, err := confirmSetup(in, out, "Test an embedding service now? [y/N] ")
+	test, err := confirmSetup(in, out, "Test an embedding service now?", false)
 	if err != nil || !test {
 		return err
 	}
@@ -702,7 +708,7 @@ This probe runs on the computer running setup. Once enabled, the server contacts
 	if _, err := fmt.Fprintf(out, "The probe will send %s to %s.\n", sample, cliInfoStyle.Render(setupEmbeddingAddress(probe.EmbeddingEndpoint))); err != nil {
 		return err
 	}
-	send, err := confirmSetup(in, out, "Send the probe now? [y/N] ")
+	send, err := confirmSetup(in, out, "Send the probe now?", false)
 	if err != nil {
 		return err
 	}
@@ -774,7 +780,7 @@ func setupEmbeddingCredentials(in *bufio.Reader, out io.Writer, probe *config.Se
 		return err
 	}
 	if probe.EmbeddingEndpoint == current.EmbeddingEndpoint && (current.APIKey != "" || len(current.Headers) > 0) {
-		useSaved, err := confirmSetup(in, out, "Use the configured embedding credentials for this endpoint? [y/N] ")
+		useSaved, err := confirmSetup(in, out, "Use the configured embedding credentials for this endpoint?", false)
 		if err != nil {
 			return err
 		}
@@ -783,11 +789,11 @@ func setupEmbeddingCredentials(in *bufio.Reader, out io.Writer, probe *config.Se
 			return nil
 		}
 	}
-	useKey, err := confirmSetup(in, out, "Enter an API key for this probe? [y/N] ")
+	useKey, err := confirmSetup(in, out, "Enter an API key for this probe?", false)
 	if err != nil || !useKey {
 		return err
 	}
-	probe.APIKey, err = promptPassword("Embedding API key: ")
+	probe.APIKey, err = promptPassword("Embedding API key [Enter to skip] ")
 	if err != nil {
 		return errors.New("embedding probe stopped while reading the API key")
 	}
@@ -867,9 +873,13 @@ func setupAnswer(in *bufio.Reader, out io.Writer, prompt string) (string, error)
 	return strings.TrimSpace(line), err
 }
 
-func confirmSetup(in *bufio.Reader, out io.Writer, prompt string) (bool, error) {
+func confirmSetup(in *bufio.Reader, out io.Writer, question string, defaultYes bool) (bool, error) {
+	choices := " [y/N] "
+	if defaultYes {
+		choices = " [Y/n] "
+	}
 	for {
-		answer, err := setupAnswer(in, out, prompt)
+		answer, err := setupAnswer(in, out, question+choices)
 		if errors.Is(err, io.EOF) {
 			return false, nil
 		}
@@ -877,9 +887,11 @@ func confirmSetup(in *bufio.Reader, out io.Writer, prompt string) (bool, error) 
 			return false, err
 		}
 		switch strings.ToLower(answer) {
+		case "":
+			return defaultYes, nil
 		case "y", "yes":
 			return true, nil
-		case "", "n", "no":
+		case "n", "no":
 			return false, nil
 		}
 		if _, err := fmt.Fprintln(out, cliErrorStyle.Render("Enter yes or no.")); err != nil {

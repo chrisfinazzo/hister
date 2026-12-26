@@ -177,6 +177,17 @@ func TestSetupRequiresValidHTTPSForSharedAccess(t *testing.T) {
 	}
 }
 
+func TestSetupCanReturnFromSharedAddressPrompt(t *testing.T) {
+	dir := setupTestHome(t)
+	out, err := executeSetup(t, strings.NewReader("\nshared\n\n\n\nno\n"))
+	if err != nil || strings.Count(out, "Access from this computer") != 2 || !strings.Contains(out, "Config file created.") {
+		t.Fatalf("Enter did not return to access selection from the shared address prompt: %v\n%s", err, out)
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "config.yml")); err != nil || string(raw) != "{}\n" {
+		t.Fatalf("setup did not save the personal defaults: %q, %v", raw, err)
+	}
+}
+
 func TestSetupRejectsConflictingAccessOverrides(t *testing.T) {
 	for _, tc := range []struct{ name, variable, value, access string }{
 		{"personal nonlocal listen address", "NOGON__SERVER__ADDRESS", "0.0.0.0:4433", "personal\n"},
@@ -264,7 +275,7 @@ func TestSetupChecksAuthenticatedAccessAtSharedBrowserURL(t *testing.T) {
 		}
 		return setupConfigResponse(`{"authMode":"user","authenticated":true,"canConfigure":true}`), nil
 	})
-	out, err := executeSetup(t, strings.NewReader("yes\nyes\n"))
+	out, err := executeSetup(t, strings.NewReader("\nyes\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +307,8 @@ func TestSetupSeparatesReachabilityFromSignIn(t *testing.T) {
 		status, requests                            int
 	}{
 		{"rejected token", "https", "yes\nno\nno\n", "user", "The configured access token was rejected.", http.StatusUnauthorized, 2},
-		{"browser session", "https", "no\nyes\n", "user", "Browser sign in confirmed.", 0, 1},
+		{"browser session with Enter defaults", "https", "\n\n", "user", "Browser sign in confirmed.", 0, 1},
+		{"browser sign in without confirmation", "https", "\nyes", "user", "Access verification pending.", 0, 1},
 		{"unencrypted connection", "http", "no\n", "user", "Use HTTPS at the browser URL", 0, 1},
 		{"wrong server mode", "https", "no\n", "none", "must serve a private instance with individual user accounts", 0, 1},
 		{"credential redirect", "https", "yes\nno\nno\n", "user", "Server returned HTTP 302", http.StatusFound, 2},
@@ -328,6 +340,9 @@ func TestSetupSeparatesReachabilityFromSignIn(t *testing.T) {
 			}
 			if requests != tc.requests || strings.Contains(out, "private-setup-token") || strings.Contains(out, "Administrator access verified") {
 				t.Errorf("unexpected access result after %d requests: %s", requests, out)
+			}
+			if tc.wantedOutput != "Browser sign in confirmed." && strings.Contains(out, "Browser sign in confirmed.") {
+				t.Errorf("setup reported an unconfirmed browser sign in: %s", out)
 			}
 		})
 	}
@@ -402,7 +417,7 @@ func TestSetupSemanticProbeUsesOnlyConsentedSample(t *testing.T) {
 		request, keyPrompt              bool
 	}{
 		{name: "skipped step", inputs: "\n", outcome: "Semantic search is disabled"},
-		{name: "declined request", inputs: "no\nno\n", outcome: "Embedding probe skipped"},
+		{name: "declined request with Enter defaults", inputs: "\n\n", outcome: "Embedding probe skipped"},
 		{name: "declined with API key", inputs: "yes\nno\n", outcome: "Embedding probe skipped", keyPrompt: true},
 		{name: "matched dimensions", inputs: "yes\nyes\n", outcome: "Embedding probe passed with 3 dimensions", response: `{"data":[{"embedding":[1,2,3]}]}`, status: http.StatusOK, request: true, keyPrompt: true},
 		{name: "wrong dimensions", inputs: "yes\nyes\n", outcome: "expected 3, got 2", response: `{"data":[{"embedding":[1,2]}]}`, status: http.StatusOK, request: true, keyPrompt: true},
@@ -607,15 +622,30 @@ func TestSetupStartupWithDiscoveredConfigAndCustomStorage(t *testing.T) {
 func TestSetupAcceptsDefaultAndRestartsWithoutWriting(t *testing.T) {
 	dir := setupTestHome(t)
 	filename := filepath.Join(dir, "config.yml")
-	out, err := executeSetup(t, strings.NewReader("\n\ny\n"))
-	if err != nil || !strings.Contains(out, "Config file created") {
-		t.Fatalf("setup with defaults = %v, output = %q", err, out)
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	var requests int
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.Method != http.MethodGet || r.URL.String() != "http://127.0.0.1:4433/api/config" || r.Header.Get("X-Access-Token") != "" {
+			t.Errorf("unexpected request during setup: %s %s", r.Method, r.URL)
+		}
+		return setupConfigResponse(`{"authMode":"none"}`), nil
+	})
+	out, err := executeSetup(t, strings.NewReader(strings.Repeat("\n", 6)))
+	if err != nil || requests != 1 {
+		t.Fatalf("setup with defaults made %d requests: %v\n%s", requests, err, out)
+	}
+	for _, want := range []string{"Save this configuration? [Y/n]", "Config file created.", "Nogon server is reachable.", "Did the matching URL appear? [YES/retry/skip]", "First search confirmed.", "Test an embedding service now? [y/N]"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("setup with defaults did not report %q: %s", want, out)
+		}
 	}
 	if raw, err := os.ReadFile(filename); err != nil || string(raw) != "{}\n" {
 		t.Fatalf("config with defaults = %q, %v", raw, err)
 	}
 	t.Run("rerun", func(t *testing.T) {
-		out, err := executeSetup(t, strings.NewReader("\ny\n"))
+		out, err := executeSetup(t, strings.NewReader(""))
 		if err != nil || !strings.Contains(out, "Using the existing installation") || strings.Contains(out, "Save this configuration?") {
 			t.Fatalf("rerun = %v, output = %q", err, out)
 		}
