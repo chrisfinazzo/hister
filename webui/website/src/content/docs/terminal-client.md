@@ -63,7 +63,7 @@ View all available commands:
 
 ### Guided Setup
 
-Run `nogon setup` in an interactive terminal on the computer that will host Nogon. On a new installation, it guides you through storage and server access, then saves a config after you confirm. The default destination is `./config.yml`. Use `nogon setup --config /path/to/nogon.yml` to select another file. If startup needs an explicit config path, setup shows how to pass it to `nogon listen --config`.
+Run `nogon setup` in an interactive terminal on the computer that will host Nogon. On a new installation, it guides you through storage and server access, then saves a config after you confirm. The default destination is `./config.yml`. Use `nogon setup --config /path/to/nogon.yml` to select another file. Copy the startup command shown by setup to launch Nogon with the selected config.
 
 Run setup again with the same config and environment to resume. Choose **Check server access**, **Verify your first search**, **Set up the browser extension**, or **Set up semantic search**. After each step, choose another or press Enter to finish. See [Guided Setup in Quickstart](quickstart#guided-setup).
 

@@ -17,7 +17,7 @@ On the computer that will host Nogon, open a terminal and run `nogon setup`. Cho
 
 Press Enter to accept the default shown in brackets. When several answers are listed, the default is capitalized. Review the configuration before accepting the save prompt.
 
-Start Nogon in another terminal using the command setup displays. If it asks for `--config`, pass the config file path shown in the summary. Return to setup to check the connection, then connect your browser extension and save a page you choose. You can also use **Add a page** in Nogon and enter a URL and title. Search for a distinctive phrase from the saved page or title and confirm that the matching URL appears.
+Copy the startup command from setup and run it in another terminal. Return to setup to check the connection, then connect your browser extension and save a page you choose. You can also use **Add a page** in Nogon and enter a URL and title. Search for a distinctive phrase from the saved page or title and confirm that the matching URL appears.
 
 You can skip the optional semantic search probe. If you stop the walkthrough, run `nogon setup` again with the same config and choose the step you want to resume. See [Guided Setup in the Terminal Client](terminal-client#guided-setup).
 

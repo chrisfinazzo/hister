@@ -5,6 +5,7 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -384,11 +386,7 @@ func setupConfigPathWarning(filename string) string {
 }
 
 func showSetupStartup(out io.Writer, c *config.Config, filename string, freshShared bool) error {
-	startup := "Run " + cliInfoStyle.Render("nogon listen") + " from this directory."
 	warning := setupConfigPathWarning(filename)
-	if warning != "" {
-		startup = warning + " Run " + cliInfoStyle.Render("nogon listen --config") + " followed by the config path shown above."
-	}
 	source := c.Source("app.directory")
 	switch source.Kind {
 	case "file":
@@ -419,8 +417,25 @@ func showSetupStartup(out io.Writer, c *config.Config, filename string, freshSha
 			return err
 		}
 	}
-	_, err := fmt.Fprintln(out, startup)
+	if warning != "" {
+		if _, err := fmt.Fprintln(out, warning); err != nil {
+			return err
+		}
+	}
+	if filename == "" {
+		_, err := fmt.Fprintln(out, "Run "+cliInfoStyle.Render("nogon listen")+" from this directory.")
+		return err
+	}
+	_, err := fmt.Fprintln(out, "Run "+cliInfoStyle.Render(setupListenCommand(filename)))
 	return err
+}
+
+func setupListenCommand(filename string) string {
+	quote := `'"'"'`
+	if runtime.GOOS == "windows" {
+		quote = "''"
+	}
+	return "nogon listen --config '" + strings.ReplaceAll(filename, "'", quote) + "'"
 }
 
 func showSetupAdmin(out io.Writer, c *config.Config, freshShared, explicitConfig bool) error {
@@ -513,15 +528,15 @@ func guideExistingSetupBrowser(ctx context.Context, in *bufio.Reader, out io.Wri
 }
 
 func checkExistingSetupServer(ctx context.Context, out io.Writer, c *config.Config, filename string) (*client.ServerConfig, error) {
-	remote, err := checkSetupReachability(ctx, out, c)
+	remote, listenerReady, err := checkSetupReachability(ctx, out, c)
 	if err != nil {
 		return nil, err
 	}
-	if remote == nil {
+	if remote == nil && !listenerReady {
 		return nil, showSetupStartup(out, c, filename, false)
 	}
 	if note := setupConfigPathWarning(filename); note != "" {
-		_, err = fmt.Fprintln(out, note, "On the next startup, use "+cliInfoStyle.Render("nogon listen --config")+" followed by the config path shown above.")
+		_, err = fmt.Fprintln(out, note, "On the next startup, use "+cliInfoStyle.Render(setupListenCommand(filename)))
 	}
 	return remote, err
 }
@@ -552,7 +567,7 @@ func waitForSetupAccess(ctx context.Context, in *bufio.Reader, out io.Writer, c 
 			if err != nil || !check {
 				return nil, err
 			}
-			remote, err = checkSetupReachability(ctx, out, c)
+			remote, _, err = checkSetupReachability(ctx, out, c)
 			if err != nil {
 				return nil, err
 			}
@@ -572,18 +587,96 @@ func waitForSetupAccess(ctx context.Context, in *bufio.Reader, out io.Writer, c 
 	}
 }
 
-func checkSetupReachability(ctx context.Context, out io.Writer, c *config.Config) (*client.ServerConfig, error) {
+func checkSetupReachability(ctx context.Context, out io.Writer, c *config.Config) (*client.ServerConfig, bool, error) {
+	browserURL, err := url.Parse(c.BaseURL(""))
+	if err != nil {
+		return nil, false, errors.New("invalid browser URL")
+	}
+	var listenerReady bool
+	if browserURL.Scheme != "http" || browserURL.Host != c.Server.Address {
+		listenerReady, err = checkSetupListener(ctx, out, c.Server)
+		if err != nil {
+			return nil, false, err
+		}
+	}
 	remote, err := fetchSetupServerConfig(ctx, c.BaseURL(""), "")
 	if err != nil {
-		_, err := fmt.Fprintln(out, cliErrorStyle.Render(diagnosticRequestError(err)))
-		return nil, err
+		return nil, listenerReady, showSetupBrowserFailure(out, setupBrowserRequestError(err, c.BasePathPrefix()))
 	}
 	if !supportedServerAuthMode(remote.AuthMode) {
-		_, err := fmt.Fprintln(out, cliErrorStyle.Render("Response is not a supported Nogon configuration."), "Check the browser URL and reverse proxy.")
-		return nil, err
+		return nil, listenerReady, showSetupBrowserFailure(out, "Response is not a supported Nogon configuration. Check the browser URL and reverse proxy.")
 	}
-	_, err = fmt.Fprintln(out, cliSuccessStyle.Render("✓ Nogon server is reachable."))
-	return remote, err
+	_, err = fmt.Fprintln(out, cliSuccessStyle.Render("✓ Nogon server is reachable at the browser URL."))
+	return remote, listenerReady, err
+}
+
+func checkSetupListener(ctx context.Context, out io.Writer, server config.Server) (bool, error) {
+	network, address, err := server.ListenEndpoint()
+	if err != nil {
+		return false, err
+	}
+	if network == "tcp" {
+		host, port, _ := net.SplitHostPort(address)
+		switch host {
+		case "":
+			address = net.JoinHostPort("localhost", port)
+		case "0.0.0.0":
+			address = net.JoinHostPort("127.0.0.1", port)
+		case "::":
+			address = net.JoinHostPort("::1", port)
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "http://localhost/health", nil)
+	if err != nil {
+		return false, err
+	}
+	dialer := &net.Dialer{}
+	hc := setupHTTPClient(2 * time.Second)
+	// Bypass HTTP proxies and dial the configured TCP or Unix listener directly.
+	hc.Transport = &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, address)
+		},
+	}
+	defer hc.CloseIdleConnections()
+	response, err := hc.Do(req)
+	if err != nil {
+		_, err := fmt.Fprintln(out, cliErrorStyle.Render(fmt.Sprintf("Local listener at %q did not answer the health check.", server.Address)))
+		return false, err
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		_, err := fmt.Fprintln(out, cliErrorStyle.Render(fmt.Sprintf("Local listener health check returned HTTP %d at %q.", response.StatusCode, server.Address)))
+		return false, err
+	}
+	_, err = fmt.Fprintln(out, cliSuccessStyle.Render(fmt.Sprintf("✓ Local listener is reachable at %q.", server.Address)))
+	return true, err
+}
+
+func showSetupBrowserFailure(out io.Writer, message string) error {
+	_, err := fmt.Fprintln(out, "Browser URL check failed.", cliErrorStyle.Render(message), "Run "+cliInfoStyle.Render("nogon doctor")+" with the same configuration for further diagnostics.")
+	return err
+}
+
+func setupBrowserRequestError(err error, prefix string) string {
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return "TLS certificate verification failed. Check that the reverse proxy serves a trusted certificate for the browser hostname."
+	}
+	if status, ok := errors.AsType[*client.HTTPError](err); ok {
+		switch status.StatusCode {
+		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+			return fmt.Sprintf("The browser URL returned an unexpected redirect (HTTP %d). Check the configured URL and the reverse proxy's redirect rules.", status.StatusCode)
+		case http.StatusNotFound:
+			if prefix != "" {
+				return fmt.Sprintf("The browser URL returned HTTP 404. Check that the reverse proxy preserves the %q path prefix and that Nogon uses the same browser URL.", prefix)
+			}
+			return "The browser URL returned HTTP 404. Check the proxy route and verify that the browser URL includes Nogon's path prefix if one is configured."
+		}
+	}
+	if failure, ok := errors.AsType[net.Error](err); errors.Is(err, context.DeadlineExceeded) || (ok && failure.Timeout()) {
+		return "The browser URL check timed out. Check network access and the reverse proxy."
+	}
+	return diagnosticRequestError(err)
 }
 
 func checkSetupBrowserPolicy(out io.Writer, c *config.Config, remote *client.ServerConfig) (bool, error) {
@@ -631,14 +724,17 @@ func setupSecureURL(address string) bool {
 }
 
 func fetchSetupServerConfig(ctx context.Context, address, token string) (*client.ServerConfig, error) {
-	httpClient := &http.Client{
-		Timeout: 10 * time.Second,
+	c := client.New(address, client.WithHTTPClient(setupHTTPClient(10*time.Second)), client.WithUserAgent(UserAgent), client.WithAccessToken(token))
+	return c.FetchConfigContext(ctx)
+}
+
+func setupHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	c := client.New(address, client.WithHTTPClient(httpClient), client.WithUserAgent(UserAgent), client.WithAccessToken(token))
-	return c.FetchConfigContext(ctx)
 }
 
 func checkSetupAccessToken(ctx context.Context, out io.Writer, c *config.Config, mode string) (bool, error) {

@@ -22,6 +22,8 @@ Browsers can omit `Origin` on ordinary requests. In that case Nogon checks the h
 
 For a new private shared installation, run `nogon setup` on the server computer and choose shared access. Enter the HTTPS address people will open, including any path prefix. Configure your reverse proxy to point to the listen address shown by setup. Use the same config to create the first administrator while Nogon is stopped, then start the server and verify access and search. See [Guided Setup](quickstart#guided-setup) and the [HTTPS proxy examples](#over-the-internet).
 
+Setup checks the local listener and the HTTPS browser URL separately. If the listener responds but the browser URL fails, check the reported certificate, redirect, or path prefix issue. Run `nogon doctor` with the same configuration for further diagnostics.
+
 ## Local Network
 
 The [`server` configuration] needs to be edited to tell the Nogon server to allow talking with other machines on the local network (usually, this means "connected to your router").

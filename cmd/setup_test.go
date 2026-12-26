@@ -4,10 +4,12 @@ package cmd
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -233,7 +235,7 @@ func TestSetupChecksExistingServerAccessOnRequest(t *testing.T) {
 	if err != nil || requests != 1 {
 		t.Fatalf("setup made %d reachability requests, err=%v", requests, err)
 	}
-	if !regexp.MustCompile(`\x1b\[(?:[0-9]+;)*(?:92|38;5;10)(?:;[0-9]+)*m✓ Nogon server is reachable\.`).MatchString(out) {
+	if !regexp.MustCompile(`\x1b\[(?:[0-9]+;)*(?:92|38;5;10)(?:;[0-9]+)*m✓ Nogon server is reachable at the browser URL\.`).MatchString(out) {
 		t.Errorf("setup did not mark reachability with a green checkmark: %q", out)
 	}
 	plain := ansi.Strip(out)
@@ -297,6 +299,113 @@ func TestSetupChecksAuthenticatedAccessAtSharedBrowserURL(t *testing.T) {
 
 func setupConfigResponse(body string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
+}
+
+func TestSetupExplainsBrowserURLFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, want string
+		status           int
+	}{
+		{name: "invalid certificate", path: "/library", want: "TLS certificate verification failed"},
+		{name: "unexpected redirect", path: "/library", status: http.StatusFound, want: "unexpected redirect (HTTP 302)"},
+		{name: "prefix route missing", path: "/library", status: http.StatusNotFound, want: `preserves the "/library" path prefix`},
+		{name: "prefix omitted", status: http.StatusNotFound, want: "includes Nogon's path prefix"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setupTestHome(t)
+			baseURL := "https://search.example.test" + tc.path
+			writeSetupTestFile(t, filepath.Join(dir, "config.yml"), "server:\n  base_url: "+baseURL+"\n")
+			const privateDetail = "private-response-detail"
+			http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.String() != baseURL+"/api/config" || r.Header.Get("X-Access-Token") != "" {
+					t.Errorf("unexpected browser URL request: %s %s", r.Method, r.URL.Host)
+					return nil, errors.New("unexpected request")
+				}
+				if tc.status == 0 {
+					return nil, &tls.CertificateVerificationError{Err: errors.New(privateDetail)}
+				}
+				return &http.Response{
+					StatusCode: tc.status,
+					Body:       io.NopCloser(strings.NewReader(privateDetail)),
+					Header:     http.Header{"Location": {"https://other.example.test/?secret=" + privateDetail}},
+				}, nil
+			})
+			out, err := executeSetup(t, strings.NewReader("1\nno\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{tc.want, "nogon doctor"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("setup did not explain %q: %s", want, out)
+				}
+			}
+			if strings.Contains(out, privateDetail) || strings.Contains(out, "Nogon server is reachable") {
+				t.Errorf("setup gave an unsafe or misleading browser URL result: %s", out)
+			}
+		})
+	}
+}
+
+func TestSetupChecksSharedListenerAndBrowserURLSeparately(t *testing.T) {
+	for _, tc := range []struct {
+		name, wantLocal, wantBrowser string
+		localStatus, browserStatus   int
+		wantStartup                  bool
+	}{
+		{name: "local listener healthy and proxy misrouted", localStatus: http.StatusOK, browserStatus: http.StatusNotFound, wantLocal: "Local listener is reachable", wantBrowser: "Browser URL check failed"},
+		{name: "browser URL healthy despite local failure", localStatus: http.StatusServiceUnavailable, browserStatus: http.StatusOK, wantLocal: "Local listener health check returned HTTP 503", wantBrowser: "Nogon server is reachable"},
+		{name: "both checks fail", localStatus: http.StatusServiceUnavailable, browserStatus: http.StatusBadGateway, wantLocal: "Local listener health check returned HTTP 503", wantBrowser: "Browser URL check failed", wantStartup: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setupTestHome(t)
+			const browserURL = "https://search.example.test/library"
+			localRequests := make(chan struct{}, 1)
+			local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodHead || r.URL.Path != "/health" || r.Header.Get("X-Access-Token") != "" || r.Header.Get("Authorization") != "" {
+					t.Errorf("unexpected local health request: %s %s", r.Method, r.URL)
+				}
+				select {
+				case localRequests <- struct{}{}:
+				default:
+					t.Error("setup checked the local listener again without prompting")
+				}
+				w.WriteHeader(tc.localStatus)
+			}))
+			t.Cleanup(local.Close)
+			filename := filepath.Join(dir, "config.yml")
+			address := strconv.Quote(strings.TrimPrefix(local.URL, "http://"))
+			writeSetupTestFile(t, filename, "app:\n  access_token: private-setup-token\nserver:\n  address: "+address+"\n  base_url: "+browserURL+"\n")
+			http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method != http.MethodGet || r.URL.String() != browserURL+"/api/config" || r.Header.Get("X-Access-Token") != "" {
+					t.Errorf("unexpected browser URL check: %s %s", r.Method, r.URL)
+				}
+				response := setupConfigResponse(`{"authMode":"none"}`)
+				response.StatusCode = tc.browserStatus
+				return response, nil
+			})
+			input := "1\n"
+			if tc.browserStatus != http.StatusOK {
+				input += "no\n"
+			}
+			out, err := executeSetup(t, strings.NewReader(input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-localRequests:
+			default:
+				t.Error("setup did not check the local listener")
+			}
+			for _, want := range []string{tc.wantLocal, tc.wantBrowser} {
+				if !strings.Contains(out, want) {
+					t.Errorf("setup did not report %q: %s", want, out)
+				}
+			}
+			if strings.Contains(out, "Run nogon listen") != tc.wantStartup {
+				t.Errorf("unexpected startup guidance: %s", out)
+			}
+		})
+	}
 }
 
 func TestSetupSeparatesReachabilityFromSignIn(t *testing.T) {
@@ -641,10 +750,28 @@ func TestSetupStartupWithDiscoveredConfigAndCustomStorage(t *testing.T) {
 			if !strings.Contains(out, "nogon listen") || !strings.Contains(out, "loads the selected data directory from this config") {
 				t.Errorf("setup did not explain startup with the discovered config: %s", out)
 			}
-			if strings.Contains(out, "nogon listen --config") != overridden {
-				t.Errorf("setup gave the wrong config argument guidance: %s", out)
+			want := "Run nogon listen --config '" + filename + "'"
+			if !strings.Contains(out, want+"\n") {
+				t.Errorf("setup did not print the complete startup command %q: %s", want, out)
 			}
 		})
+	}
+}
+
+func TestSetupQuotesConfigPathInStartupCommand(t *testing.T) {
+	dir := setupTestHome(t)
+	filename := filepath.Join(dir, "my config's $data.yml")
+	out, err := executeSetup(t, strings.NewReader("\n\nyes\n"), "--config", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quotedName := `my config'"'"'s $data.yml`
+	if runtime.GOOS == "windows" {
+		quotedName = "my config''s $data.yml"
+	}
+	want := "Run nogon listen --config '" + filepath.Join(dir, quotedName) + "'"
+	if !strings.Contains(out, want+"\n") {
+		t.Errorf("setup did not quote the startup command %q: %s", want, out)
 	}
 }
 
@@ -665,7 +792,7 @@ func TestSetupAcceptsDefaultAndRestartsWithoutWriting(t *testing.T) {
 	if err != nil || requests != 1 {
 		t.Fatalf("setup with defaults made %d requests: %v\n%s", requests, err, out)
 	}
-	for _, want := range []string{"Save this configuration? [Y/n]", "Config file created.", "Nogon server is reachable.", "Did the matching URL appear? [YES/retry/skip]", "First search confirmed.", "Test an embedding service now? [y/N]"} {
+	for _, want := range []string{"Save this configuration? [Y/n]", "Config file created.", "Nogon server is reachable at the browser URL.", "Did the matching URL appear? [YES/retry/skip]", "First search confirmed.", "Test an embedding service now? [y/N]"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("setup with defaults did not report %q: %s", want, out)
 		}
