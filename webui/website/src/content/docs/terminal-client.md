@@ -65,7 +65,7 @@ View all available commands:
 
 Run `nogon setup` in an interactive terminal on the computer that will host Nogon. On a new installation, it guides you through storage and server access, then saves a config after you confirm. The default destination is `./config.yml`. Use `nogon setup --config /path/to/nogon.yml` to select another file. If startup needs an explicit config path, setup shows how to pass it to `nogon listen --config`.
 
-Run setup again with the same config and environment to resume a connection or first search check. Setup reads existing settings and preserves your configuration and accounts. Follow the browser instructions to save a page, search for it, and confirm the result. See [Guided Setup in Quickstart](quickstart#guided-setup).
+Run setup again with the same config and environment to resume. Setup preserves your configuration and accounts and automatically checks whether Nogon responds at the configured browser URL. Once connected, follow the browser instructions to save a page, search for it, and confirm the result. See [Guided Setup in Quickstart](quickstart#guided-setup).
 
 Nogon stores searchable data on the server. It reads watched folders on the server. File imports extract content on the computer running the import and send the prepared fields to the server. The browser extension sends rendered page content to that same server.
 

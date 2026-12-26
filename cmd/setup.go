@@ -85,10 +85,20 @@ CLI file imports extract content on the computer running the command and send pr
 		if _, err := fmt.Fprintln(out, cliInfoStyle.Render("Using the existing installation.")); err != nil {
 			return err
 		}
-		if err := showSetupStartup(out, c, selected, false); err != nil {
+		remote, err := checkSetupReachability(ctx, out, c)
+		if err != nil {
 			return err
 		}
-		return setupBrowser(ctx, in, out, c)
+		if remote == nil {
+			if err := showSetupStartup(out, c, selected, false); err != nil {
+				return err
+			}
+		} else if note := setupConfigPathWarning(selected); note != "" {
+			if _, err := fmt.Fprintln(out, note, "On the next startup, use "+cliInfoStyle.Render("nogon listen --config")+" followed by the config path shown above."); err != nil {
+				return err
+			}
+		}
+		return setupBrowser(ctx, in, out, c, remote, setupRetryConnectionPrompt)
 	}
 
 	destination, err := filepath.Abs(filename)
@@ -163,7 +173,7 @@ CLI file imports extract content on the computer running the command and send pr
 	if err := showSetupStartup(out, draft, destination, sharedURL != ""); err != nil {
 		return err
 	}
-	return setupBrowser(ctx, in, out, draft)
+	return setupBrowser(ctx, in, out, draft, nil, "Check the connection at the browser URL shown above? [y/N] ")
 }
 
 func promptSetupAccess(in *bufio.Reader, out io.Writer) (string, error) {
@@ -363,22 +373,28 @@ func showSetupConfig(out io.Writer, c *config.Config, filename string) error {
 	return err
 }
 
+func setupConfigPathWarning(filename string) string {
+	if filename == "" {
+		return ""
+	}
+	discovered, _ := config.ResolvePath(defaultConfigFilename, false)
+	if discovered != filename {
+		return "This file needs an explicit path because of the default config search."
+	}
+	if name, explicit := configEnvironmentSource(); explicit {
+		selected, _ := config.ResolvePath(name, true)
+		if selected != filename {
+			return "A config environment variable changes the selected file."
+		}
+	}
+	return ""
+}
+
 func showSetupStartup(out io.Writer, c *config.Config, filename string, freshShared bool) error {
 	startup := "Run " + cliInfoStyle.Render("nogon listen") + " from this directory."
-	var explicitConfig bool
-	if filename != "" {
-		discovered, _ := config.ResolvePath(defaultConfigFilename, false)
-		explicitStartup := "Run " + cliInfoStyle.Render("nogon listen --config") + " followed by the config path shown above."
-		if discovered != filename {
-			explicitConfig = true
-			startup = "This file needs an explicit path because of the default config search. " + explicitStartup
-		} else if name, explicit := configEnvironmentSource(); explicit {
-			selected, _ := config.ResolvePath(name, true)
-			if selected != filename {
-				explicitConfig = true
-				startup = "A config environment variable changes the selected file. " + explicitStartup
-			}
-		}
+	warning := setupConfigPathWarning(filename)
+	if warning != "" {
+		startup = warning + " Run " + cliInfoStyle.Render("nogon listen --config") + " followed by the config path shown above."
 	}
 	source := c.Source("app.directory")
 	switch source.Kind {
@@ -402,7 +418,7 @@ func showSetupStartup(out io.Writer, c *config.Config, filename string, freshSha
 			return err
 		}
 	case c.App.UserHandling:
-		if err := showSetupAdmin(out, c, freshShared, explicitConfig); err != nil {
+		if err := showSetupAdmin(out, c, freshShared, warning != ""); err != nil {
 			return err
 		}
 	case c.App.AccessToken != "":
@@ -437,78 +453,86 @@ func showSetupAdmin(out io.Writer, c *config.Config, freshShared, explicitConfig
 	return err
 }
 
-func setupBrowser(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config) error {
-	prompt := "Check the connection at the browser URL shown above? [y/N] "
+const setupRetryConnectionPrompt = "Retry the connection check? [y/N] "
+
+func setupBrowser(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config, remote *client.ServerConfig, prompt string) error {
 	for {
-		check, err := confirmSetup(in, out, prompt)
+		if remote == nil {
+			check, err := confirmSetup(in, out, prompt)
+			if err != nil {
+				return err
+			}
+			if !check {
+				_, err := fmt.Fprintln(out, cliInfoStyle.Render("Access verification pending. First search pending."), "Rerun setup to continue.")
+				return err
+			}
+			remote, err = checkSetupReachability(ctx, out, c)
+			if err != nil {
+				return err
+			}
+			prompt = setupRetryConnectionPrompt
+			if remote == nil {
+				continue
+			}
+		}
+		verified, err := verifySetupAccess(ctx, in, out, c, remote)
 		if err != nil {
 			return err
 		}
-		if !check {
-			_, err := fmt.Fprintln(out, cliInfoStyle.Render("Access verification pending. First search pending."), "Rerun setup to continue.")
-			return err
-		}
-		authMode, err := checkSetupConnection(ctx, in, out, c)
-		if err != nil {
-			return err
-		}
-		if authMode != "" {
-			confirmed, err := verifySetupFirstSearch(in, out, c, authMode)
+		if verified {
+			confirmed, err := verifySetupFirstSearch(in, out, c, remote.AuthMode)
 			if err != nil || !confirmed {
 				return err
 			}
 			return setupSemanticSearch(ctx, in, out, c)
 		}
-		prompt = "Retry the connection check? [y/N] "
+		remote = nil
 	}
 }
 
-func checkSetupConnection(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config) (string, error) {
-	address := c.BaseURL("")
-	remote, err := fetchSetupServerConfig(ctx, address, "")
+func checkSetupReachability(ctx context.Context, out io.Writer, c *config.Config) (*client.ServerConfig, error) {
+	remote, err := fetchSetupServerConfig(ctx, c.BaseURL(""), "")
 	if err != nil {
 		_, err := fmt.Fprintln(out, cliErrorStyle.Render(diagnosticRequestError(err)))
-		return "", err
+		return nil, err
 	}
 	if !supportedServerAuthMode(remote.AuthMode) {
 		_, err := fmt.Fprintln(out, cliErrorStyle.Render("Response is not a supported Nogon configuration."), "Check the browser URL and reverse proxy.")
-		return "", err
+		return nil, err
 	}
-	if _, err := fmt.Fprintln(out, cliSuccessStyle.Render("Nogon server is reachable.")); err != nil {
-		return "", err
-	}
+	_, err = fmt.Fprintln(out, cliSuccessStyle.Render("✓ Nogon server is reachable."))
+	return remote, err
+}
+
+func verifySetupAccess(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config, remote *client.ServerConfig) (bool, error) {
 	if c.App.UserHandling && !c.App.Public && (remote.AuthMode != "user" || remote.Public) {
 		_, err := fmt.Fprintln(out, cliErrorStyle.Render("This URL must serve a private instance with individual user accounts."), "Check the proxy and the config used by the running server.")
-		return "", err
+		return false, err
 	}
 	if remote.AuthMode == "none" {
 		_, err := fmt.Fprintln(out, "Anyone who can reach this server can use it without signing in.")
-		return remote.AuthMode, err
+		return true, err
 	}
-	if !setupSecureURL(address) {
+	if !setupSecureURL(c.BaseURL("")) {
 		_, err := fmt.Fprintln(out, cliErrorStyle.Render("Use HTTPS at the browser URL before verifying sign in over the network."))
-		return "", err
+		return false, err
 	}
 	if c.App.AccessToken != "" {
 		useToken, err := confirmSetup(in, out, "Check the configured access token at this URL? [y/N] ")
 		if err != nil {
-			return "", err
+			return false, err
 		}
 		if useToken {
 			verified, err := checkSetupAccessToken(ctx, out, c, remote.AuthMode)
 			if err != nil {
-				return "", err
+				return false, err
 			}
 			if verified {
-				return remote.AuthMode, nil
+				return true, nil
 			}
 		}
 	}
-	confirmed, err := confirmSetupBrowserSignIn(in, out, remote.AuthMode)
-	if err != nil || !confirmed {
-		return "", err
-	}
-	return remote.AuthMode, nil
+	return confirmSetupBrowserSignIn(in, out, remote.AuthMode)
 }
 
 func setupSecureURL(address string) bool {

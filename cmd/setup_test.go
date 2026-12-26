@@ -200,6 +200,43 @@ func TestSetupRejectsConflictingAccessOverrides(t *testing.T) {
 	}
 }
 
+func TestSetupAutomaticallyChecksExistingServer(t *testing.T) {
+	dir := setupTestHome(t)
+	const baseURL = "http://127.0.0.1:4433/library"
+	filename := filepath.Join(dir, "settings", "nogon.yml")
+	writeSetupTestFile(t, filename, "server:\n  base_url: "+baseURL+"\n")
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("CLICOLOR_FORCE", "1")
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	var requests int
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.Method != http.MethodGet || r.URL.String() != baseURL+"/api/config" || r.Header.Get("X-Access-Token") != "" {
+			t.Errorf("unexpected reachability request: %s %s", r.Method, r.URL)
+		}
+		return setupConfigResponse(`{"authMode":"none"}`), nil
+	})
+	out, err := executeSetup(t, strings.NewReader(""), "--config", filename)
+	if err != nil || requests != 1 {
+		t.Fatalf("setup made %d reachability requests, err=%v", requests, err)
+	}
+	if !regexp.MustCompile(`\x1b\[(?:[0-9]+;)*(?:92|38;5;10)(?:;[0-9]+)*m✓ Nogon server is reachable\.`).MatchString(out) {
+		t.Errorf("setup did not mark reachability with a green checkmark: %q", out)
+	}
+	plain := ansi.Strip(out)
+	if strings.Contains(plain, "Check the connection") || strings.Contains(plain, "Run nogon listen") {
+		t.Errorf("setup displayed redundant connection or startup instructions: %q", plain)
+	}
+	if !strings.Contains(plain, "default config search") || !strings.Contains(plain, "nogon listen --config") {
+		t.Errorf("setup did not explain how to use the config on the next startup: %q", plain)
+	}
+	if !strings.Contains(out, "Did the matching URL appear?") {
+		t.Errorf("setup did not proceed to the first search: %q", out)
+	}
+}
+
 func TestSetupChecksAuthenticatedAccessAtSharedBrowserURL(t *testing.T) {
 	dir := setupTestHome(t)
 	filename := filepath.Join(dir, "config.yml")
@@ -227,7 +264,7 @@ func TestSetupChecksAuthenticatedAccessAtSharedBrowserURL(t *testing.T) {
 		}
 		return setupConfigResponse(`{"authMode":"user","authenticated":true,"canConfigure":true}`), nil
 	})
-	out, err := executeSetup(t, strings.NewReader("yes\nyes\nyes\n"))
+	out, err := executeSetup(t, strings.NewReader("yes\nyes\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,11 +295,11 @@ func TestSetupSeparatesReachabilityFromSignIn(t *testing.T) {
 		name, scheme, input, authMode, wantedOutput string
 		status, requests                            int
 	}{
-		{"rejected token", "https", "yes\nyes\nno\nno\n", "user", "The configured access token was rejected.", http.StatusUnauthorized, 2},
-		{"browser session", "https", "yes\nno\nyes\n", "user", "Browser sign in confirmed.", 0, 1},
-		{"unencrypted connection", "http", "yes\nno\n", "user", "Use HTTPS at the browser URL", 0, 1},
-		{"wrong server mode", "https", "yes\nno\n", "none", "must serve a private instance with individual user accounts", 0, 1},
-		{"credential redirect", "https", "yes\nyes\nno\nno\n", "user", "Server returned HTTP 302", http.StatusFound, 2},
+		{"rejected token", "https", "yes\nno\nno\n", "user", "The configured access token was rejected.", http.StatusUnauthorized, 2},
+		{"browser session", "https", "no\nyes\n", "user", "Browser sign in confirmed.", 0, 1},
+		{"unencrypted connection", "http", "no\n", "user", "Use HTTPS at the browser URL", 0, 1},
+		{"wrong server mode", "https", "no\n", "none", "must serve a private instance with individual user accounts", 0, 1},
+		{"credential redirect", "https", "yes\nno\nno\n", "user", "Server returned HTTP 302", http.StatusFound, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := setupTestHome(t)
@@ -298,14 +335,14 @@ func TestSetupSeparatesReachabilityFromSignIn(t *testing.T) {
 
 func TestSetupGuidesFirstSearchAfterAccessCheck(t *testing.T) {
 	for _, tc := range []struct {
-		name, input             string
-		check, retry, confirmed bool
+		name, input, authMode string
+		retry, confirmed      bool
 	}{
-		{name: "skipped access check", input: "\n"},
-		{name: "reachable server only", input: "yes\n", check: true},
-		{name: "skipped search", input: "yes\nskip\n", check: true},
-		{name: "unfinished confirmation", input: "yes\nyes", check: true},
-		{name: "search confirmed after retry", input: "yes\nretry\nyes\n", check: true, retry: true, confirmed: true},
+		{name: "unrelated server", input: "no\n"},
+		{name: "reachable server only", authMode: "none"},
+		{name: "skipped search", authMode: "none", input: "skip\n"},
+		{name: "unfinished confirmation", authMode: "none", input: "yes"},
+		{name: "search confirmed after retry", authMode: "none", input: "retry\nyes\n", retry: true, confirmed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := setupTestHome(t)
@@ -319,16 +356,25 @@ func TestSetupGuidesFirstSearchAfterAccessCheck(t *testing.T) {
 				if r.Method != http.MethodGet || r.URL.String() != baseURL+"/api/config" {
 					t.Errorf("unexpected request during setup: %s %s", r.Method, r.URL)
 				}
-				return setupConfigResponse(`{"authMode":"none"}`), nil
+				return setupConfigResponse(`{"authMode":"` + tc.authMode + `"}`), nil
 			})
 			out, err := executeSetup(t, strings.NewReader(tc.input))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.check != (requests == 1) || requests > 1 {
+			if requests != 1 {
 				t.Errorf("unexpected number of connection requests: %d", requests)
 			}
-			if tc.check {
+			if tc.authMode == "" {
+				for _, want := range []string{"Response is not a supported Nogon configuration.", "Run nogon listen", "Retry the connection check?", "Access verification pending"} {
+					if !strings.Contains(out, want) {
+						t.Errorf("setup did not report %q: %s", want, out)
+					}
+				}
+				if strings.Contains(out, "Nogon server is reachable") || strings.Contains(out, "Did the matching URL appear?") {
+					t.Errorf("setup accepted a response from an unrelated server: %s", out)
+				}
+			} else {
 				for _, want := range []string{"Nogon server is reachable", "https://nogon.eu/docs/browser-extension", "rendered page", "Automatic indexing", "Index this page now", "Add a page", baseURL + "/add", "title or text", "matching URL"} {
 					if !strings.Contains(out, want) {
 						t.Errorf("setup did not explain %q: %s", want, out)
@@ -406,7 +452,7 @@ func TestSetupSemanticProbeUsesOnlyConsentedSample(t *testing.T) {
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.response)), Header: http.Header{"Location": {"https://other.example.test/"}}}, nil
 			})
 
-			input := "yes\nyes\n"
+			input := "yes\n"
 			if tc.name != "skipped step" {
 				input += "yes\n" + endpoint + "\nprobe-model\n3\n"
 			}
@@ -465,7 +511,7 @@ func TestSetupSemanticProbeKeepsSavedCredentialsAtTheirEndpoint(t *testing.T) {
 				}
 				return setupConfigResponse(`{"data":[{"embedding":[1,2,3]}]}`), nil
 			})
-			out, err := executeSetup(t, strings.NewReader("yes\nyes\nyes\n"+input))
+			out, err := executeSetup(t, strings.NewReader("yes\nyes\n"+input))
 			if err != nil || !requested {
 				t.Fatalf("setup did not test the selected endpoint: %v", err)
 			}
@@ -747,6 +793,11 @@ func writeSetupTestFile(t *testing.T, filename, content string) {
 
 func setupTestHome(t *testing.T) string {
 	t.Helper()
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("setup test server is offline")
+	})
 	dir := t.TempDir()
 	t.Chdir(dir)
 	for _, key := range []string{"NOGON_CONFIG", "HISTER_CONFIG", "NOGON_DATA_DIR", "HISTER_DATA_DIR", "NOGON__APP__DIRECTORY", "HISTER__APP__DIRECTORY"} {
