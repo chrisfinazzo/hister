@@ -23,6 +23,7 @@ import (
 	"github.com/asciimoo/nogon/files"
 	"github.com/asciimoo/nogon/server/vectorstore"
 
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -42,7 +43,11 @@ func runSetup(cmd *cobra.Command, _ []string) error {
 	if input, ok := in.(*os.File); ok && !term.IsTerminal(input.Fd()) {
 		return errors.New("setup requires an interactive terminal. See https://nogon.eu/docs/quickstart")
 	}
-	return setupConfiguration(cmd.Context(), bufio.NewReader(in), cmd.OutOrStdout())
+	out := colorprofile.NewWriter(cmd.OutOrStdout(), os.Environ())
+	if os.Getenv("NO_COLOR") != "" {
+		out.Profile = colorprofile.NoTTY
+	}
+	return setupConfiguration(cmd.Context(), bufio.NewReader(in), out)
 }
 
 func setupConfiguration(ctx context.Context, in *bufio.Reader, out io.Writer) error {
@@ -77,7 +82,7 @@ CLI file imports extract content on the computer running the command and send pr
 		if err := showSetupConfig(out, c, selected); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintln(out, "Using the existing installation."); err != nil {
+		if _, err := fmt.Fprintln(out, cliInfoStyle.Render("Using the existing installation.")); err != nil {
 			return err
 		}
 		if err := showSetupStartup(out, c, selected, false); err != nil {
@@ -92,7 +97,7 @@ CLI file imports extract content on the computer running the command and send pr
 	}
 	appSettings := map[string]any{}
 	if source := c.Source("app.directory"); source.Kind == "default" {
-		answer, err := setupAnswer(in, out, fmt.Sprintf("Data directory [%q] ", c.App.Directory))
+		answer, err := setupAnswer(in, out, fmt.Sprintf("Data directory [%s] ", cliInfoStyle.Render(strconv.Quote(c.App.Directory))))
 		if errors.Is(err, io.EOF) {
 			return cancelSetup(out)
 		}
@@ -106,7 +111,7 @@ CLI file imports extract content on the computer running the command and send pr
 			}
 			appSettings["directory"] = path
 		}
-	} else if _, err := fmt.Fprintf(out, "The data directory is set by %s.\n", source.Name); err != nil {
+	} else if _, err := fmt.Fprintf(out, "The data directory is set by %s.\n", cliInfoStyle.Render(source.Name)); err != nil {
 		return err
 	}
 
@@ -152,7 +157,7 @@ CLI file imports extract content on the computer running the command and send pr
 	if err := saveSetupConfig(destination, explicit, draft, raw); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(out, "Config file created."); err != nil {
+	if _, err := fmt.Fprintln(out, cliSuccessStyle.Render("Config file created.")); err != nil {
 		return err
 	}
 	if err := showSetupStartup(out, draft, destination, sharedURL != ""); err != nil {
@@ -173,7 +178,7 @@ func promptSetupAccess(in *bufio.Reader, out io.Writer) (string, error) {
 		case "shared", "s":
 			return promptSetupSharedURL(in, out)
 		}
-		if _, err := fmt.Fprintln(out, "Enter personal or shared."); err != nil {
+		if _, err := fmt.Fprintln(out, cliErrorStyle.Render("Enter personal or shared.")); err != nil {
 			return "", err
 		}
 	}
@@ -194,7 +199,7 @@ func promptSetupSharedURL(in *bufio.Reader, out io.Writer) (string, error) {
 				return strings.TrimRight(u.String(), "/"), nil
 			}
 		}
-		if _, err := fmt.Fprintln(out, "Enter a valid HTTPS URL with a hostname and no credentials, query, or fragment."); err != nil {
+		if _, err := fmt.Fprintln(out, cliErrorStyle.Render("Enter a valid HTTPS URL with a hostname and no credentials, query, or fragment.")); err != nil {
 			return "", err
 		}
 	}
@@ -345,23 +350,25 @@ func showSetupConfig(out io.Writer, c *config.Config, filename string) error {
 	if c.App.Public {
 		access += " with public search enabled"
 	}
-	_, err := fmt.Fprintf(out, `Config file: %q
-Data directory: %q
-Database: %s
-Listen address: %q
-Browser URL: %s
-Access: %s
-
-`, configSourceLabel(filename), c.App.Directory, backend, c.Server.Address, c.BaseURL(""), access)
+	label := cliInfoStyle.Bold(true).Render
+	value := cliInfoStyle.Render
+	_, err := fmt.Fprintf(out, "%s %s\n%s %s\n%s %s\n%s %s\n%s %s\n%s %s\n\n",
+		label("Config file:"), value(strconv.Quote(configSourceLabel(filename))),
+		label("Data directory:"), value(strconv.Quote(c.App.Directory)),
+		label("Database:"), value(backend),
+		label("Listen address:"), value(strconv.Quote(c.Server.Address)),
+		label("Browser URL:"), value(c.BaseURL("")),
+		label("Access:"), value(access),
+	)
 	return err
 }
 
 func showSetupStartup(out io.Writer, c *config.Config, filename string, freshShared bool) error {
-	startup := "Run nogon listen from this directory."
+	startup := "Run " + cliInfoStyle.Render("nogon listen") + " from this directory."
 	var explicitConfig bool
 	if filename != "" {
 		discovered, _ := config.ResolvePath(defaultConfigFilename, false)
-		const explicitStartup = "Run nogon listen --config followed by the config path shown above."
+		explicitStartup := "Run " + cliInfoStyle.Render("nogon listen --config") + " followed by the config path shown above."
 		if discovered != filename {
 			explicitConfig = true
 			startup = "This file needs an explicit path because of the default config search. " + explicitStartup
@@ -380,7 +387,7 @@ func showSetupStartup(out io.Writer, c *config.Config, filename string, freshSha
 			return err
 		}
 	case "environment":
-		if _, err := fmt.Fprintf(out, "Keep %s set when starting Nogon to use this data directory.\n", source.Name); err != nil {
+		if _, err := fmt.Fprintf(out, "Keep %s set when starting Nogon to use this data directory.\n", cliInfoStyle.Render(source.Name)); err != nil {
 			return err
 		}
 		if c.App.UserHandling {
@@ -391,7 +398,7 @@ func showSetupStartup(out io.Writer, c *config.Config, filename string, freshSha
 	}
 	switch {
 	case (c.App.UserHandling || c.App.AccessToken != "") && !setupSecureURL(c.BaseURL("")):
-		if _, err := fmt.Fprintln(out, "Use HTTPS before signing in over the network."); err != nil {
+		if _, err := fmt.Fprintln(out, cliErrorStyle.Render("Use HTTPS before signing in over the network.")); err != nil {
 			return err
 		}
 	case c.App.UserHandling:
@@ -409,7 +416,7 @@ func showSetupStartup(out io.Writer, c *config.Config, filename string, freshSha
 
 func showSetupAdmin(out io.Writer, c *config.Config, freshShared, explicitConfig bool) error {
 	if freshShared {
-		if _, err := fmt.Fprintf(out, "Configure your HTTPS reverse proxy to forward requests to %s.\n", c.Server.Address); err != nil {
+		if _, err := fmt.Fprintf(out, "Configure your HTTPS reverse proxy to forward requests to %s.\n", cliInfoStyle.Render(c.Server.Address)); err != nil {
 			return err
 		}
 	} else if c.Server.OAuthOnly || c.Server.ProxyAuthHeader != "" {
@@ -418,9 +425,10 @@ func showSetupAdmin(out io.Writer, c *config.Config, freshShared, explicitConfig
 	} else if _, err := fmt.Fprintln(out, "Sign in with an existing administrator account. For an unfinished installation, create the first administrator as follows."); err != nil {
 		return err
 	}
-	bootstrap := "With Nogon stopped, run nogon user create --offline --admin USERNAME."
+	const createAdmin = "nogon user create --offline --admin USERNAME"
+	bootstrap := "With Nogon stopped, run " + cliInfoStyle.Render(createAdmin) + "."
 	if explicitConfig {
-		bootstrap = "With Nogon stopped, run nogon user create --offline --admin USERNAME --config followed by the config path shown above."
+		bootstrap = "With Nogon stopped, run " + cliInfoStyle.Render(createAdmin+" --config") + " followed by the config path shown above."
 	}
 	if _, err := fmt.Fprintln(out, bootstrap+" The command prompts for a password."); err != nil {
 		return err
@@ -437,7 +445,7 @@ func setupBrowser(ctx context.Context, in *bufio.Reader, out io.Writer, c *confi
 			return err
 		}
 		if !check {
-			_, err := fmt.Fprintln(out, "Access verification pending. First search pending. Rerun setup to continue.")
+			_, err := fmt.Fprintln(out, cliInfoStyle.Render("Access verification pending. First search pending."), "Rerun setup to continue.")
 			return err
 		}
 		authMode, err := checkSetupConnection(ctx, in, out, c)
@@ -459,18 +467,18 @@ func checkSetupConnection(ctx context.Context, in *bufio.Reader, out io.Writer, 
 	address := c.BaseURL("")
 	remote, err := fetchSetupServerConfig(ctx, address, "")
 	if err != nil {
-		_, err := fmt.Fprintln(out, diagnosticRequestError(err))
+		_, err := fmt.Fprintln(out, cliErrorStyle.Render(diagnosticRequestError(err)))
 		return "", err
 	}
 	if !supportedServerAuthMode(remote.AuthMode) {
-		_, err := fmt.Fprintln(out, "Response is not a supported Nogon configuration. Check the browser URL and reverse proxy.")
+		_, err := fmt.Fprintln(out, cliErrorStyle.Render("Response is not a supported Nogon configuration."), "Check the browser URL and reverse proxy.")
 		return "", err
 	}
-	if _, err := fmt.Fprintln(out, "Nogon server is reachable."); err != nil {
+	if _, err := fmt.Fprintln(out, cliSuccessStyle.Render("Nogon server is reachable.")); err != nil {
 		return "", err
 	}
 	if c.App.UserHandling && !c.App.Public && (remote.AuthMode != "user" || remote.Public) {
-		_, err := fmt.Fprintln(out, "This URL must serve a private instance with individual user accounts. Check the proxy and the config used by the running server.")
+		_, err := fmt.Fprintln(out, cliErrorStyle.Render("This URL must serve a private instance with individual user accounts."), "Check the proxy and the config used by the running server.")
 		return "", err
 	}
 	if remote.AuthMode == "none" {
@@ -478,7 +486,7 @@ func checkSetupConnection(ctx context.Context, in *bufio.Reader, out io.Writer, 
 		return remote.AuthMode, err
 	}
 	if !setupSecureURL(address) {
-		_, err := fmt.Fprintln(out, "Use HTTPS at the browser URL before verifying sign in over the network.")
+		_, err := fmt.Fprintln(out, cliErrorStyle.Render("Use HTTPS at the browser URL before verifying sign in over the network."))
 		return "", err
 	}
 	if c.App.AccessToken != "" {
@@ -526,26 +534,26 @@ func checkSetupAccessToken(ctx context.Context, out io.Writer, c *config.Config,
 		if status, ok := errors.AsType[*client.HTTPError](err); ok && (status.StatusCode == http.StatusUnauthorized || status.StatusCode == http.StatusForbidden) {
 			message = "The configured access token was rejected."
 		}
-		_, err := fmt.Fprintln(out, message)
+		_, err := fmt.Fprintln(out, cliErrorStyle.Render(message))
 		return false, err
 	}
 	if remote.AuthMode != mode || !remote.Authenticated {
-		_, err := fmt.Fprintln(out, "The configured access token was rejected.")
+		_, err := fmt.Fprintln(out, cliErrorStyle.Render("The configured access token was rejected."))
 		return false, err
 	}
 	if mode == "user" {
 		if !remote.CanConfigure {
-			_, err := fmt.Fprintln(out, "The token belongs to an authenticated user. Verify an administrator account to continue.")
+			_, err := fmt.Fprintln(out, cliInfoStyle.Render("The token belongs to an authenticated user."), "Verify an administrator account to continue.")
 			return false, err
 		}
 		if !c.App.Public && remote.Public {
-			_, err := fmt.Fprintln(out, "The server allows anonymous searches. Check the config used by the running server.")
+			_, err := fmt.Fprintln(out, cliErrorStyle.Render("The server allows anonymous searches."), "Check the config used by the running server.")
 			return false, err
 		}
-		_, err := fmt.Fprintln(out, "Administrator access verified.")
+		_, err := fmt.Fprintln(out, cliSuccessStyle.Render("Administrator access verified."))
 		return true, err
 	}
-	_, err = fmt.Fprintln(out, "Authenticated access verified.")
+	_, err = fmt.Fprintln(out, cliSuccessStyle.Render("Authenticated access verified."))
 	return true, err
 }
 
@@ -561,7 +569,7 @@ func confirmSetupBrowserSignIn(in *bufio.Reader, out io.Writer, mode string) (bo
 	if err != nil || !confirmed {
 		return false, err
 	}
-	_, err = fmt.Fprintln(out, "Browser sign in confirmed.")
+	_, err = fmt.Fprintln(out, cliSuccessStyle.Render("Browser sign in confirmed."))
 	return true, err
 }
 
@@ -577,18 +585,20 @@ Keep Submit as public documents off to save the page to your account.`
 	}
 	if _, err := fmt.Fprintf(out, `
 Open Nogon at %s.
-Install the browser extension using https://nogon.eu/docs/browser-extension
+Install the browser extension using %s
 The extension sends the rendered page, including content visible while signed in, to your Nogon server.
 Turn off Automatic indexing in the extension popup before opening your test page.
 In the extension options, set Server URL to %s.
 %s
-Open a page you want to keep, then select Index this page now in the extension popup.
+Open a page you want to keep, then select %s in the extension popup.
 
-Without the extension, use Add a page at %s.
+Without the extension, use %s at %s.
 Enter a page URL and a title or text you want to search for, then choose Save. Nogon stores the fields you enter.
 
 Search Nogon for a distinctive phrase from the saved title or text and look for the matching URL.
-`, c.BaseURL(""), c.BaseURL(""), auth, c.BaseURL("/add")); err != nil {
+`, cliInfoStyle.Render(c.BaseURL("")), cliInfoStyle.Render("https://nogon.eu/docs/browser-extension"),
+		cliInfoStyle.Render(c.BaseURL("")), auth, cliBoldStyle.Render("Index this page now"),
+		cliBoldStyle.Render("Add a page"), cliInfoStyle.Render(c.BaseURL("/add"))); err != nil {
 		return false, err
 	}
 	for {
@@ -600,10 +610,10 @@ Search Nogon for a distinctive phrase from the saved title or text and look for 
 		}
 		switch strings.ToLower(answer) {
 		case "yes", "y":
-			_, err := fmt.Fprintln(out, "First search confirmed.")
+			_, err := fmt.Fprintln(out, cliSuccessStyle.Render("First search confirmed."))
 			return true, err
 		case "", "skip", "no", "n":
-			_, err := fmt.Fprintln(out, "First search pending. Rerun setup when you are ready to try again.")
+			_, err := fmt.Fprintln(out, cliInfoStyle.Render("First search pending."), "Rerun setup when you are ready to try again.")
 			return false, err
 		case "retry", "r":
 			if _, err := fmt.Fprint(out, `If the extension shows Server unreachable, check its Server URL and use Retry when Nogon is running.
@@ -613,7 +623,7 @@ If the page was skipped, choose another page. After saving, give Nogon a moment 
 				return false, err
 			}
 		default:
-			if _, err := fmt.Fprintln(out, "Enter yes, retry, or skip."); err != nil {
+			if _, err := fmt.Fprintln(out, cliErrorStyle.Render("Enter yes, retry, or skip.")); err != nil {
 				return false, err
 			}
 		}
@@ -621,11 +631,11 @@ If the page was skipped, choose another page. After saving, give Nogon a moment 
 }
 
 func setupSemanticSearch(ctx context.Context, in *bufio.Reader, out io.Writer, c *config.Config) error {
-	status := "disabled"
+	status := cliInfoStyle.Render("disabled")
 	if c.SemanticSearch.Enable {
-		status = "enabled"
+		status = cliSuccessStyle.Render("enabled")
 	}
-	if _, err := fmt.Fprintf(out, "\nSemantic search is %s in the current configuration. Review it in Instance settings at %s\n", status, c.BaseURL("/settings")); err != nil {
+	if _, err := fmt.Fprintf(out, "\nSemantic search is %s in the current configuration. Review it in Instance settings at %s\n", status, cliInfoStyle.Render(c.BaseURL("/settings"))); err != nil {
 		return err
 	}
 	test, err := confirmSetup(in, out, "Test an embedding service now? [y/N] ")
@@ -646,7 +656,7 @@ This probe runs on the computer running setup. Once enabled, the server contacts
 	candidate := *c
 	if err := promptSetupEmbedding(in, out, &candidate.SemanticSearch); err != nil {
 		if errors.Is(err, io.EOF) {
-			_, err := fmt.Fprintln(out, "Embedding probe skipped.")
+			_, err := fmt.Fprintln(out, cliInfoStyle.Render("Embedding probe skipped."))
 			return err
 		}
 		return err
@@ -665,7 +675,7 @@ This probe runs on the computer running setup. Once enabled, the server contacts
 	if probe.APIKey != "" || len(probe.Headers) > 0 {
 		sample += " and the selected credentials"
 	}
-	if _, err := fmt.Fprintf(out, "The probe will send %s to %s.\n", sample, setupEmbeddingAddress(probe.EmbeddingEndpoint)); err != nil {
+	if _, err := fmt.Fprintf(out, "The probe will send %s to %s.\n", sample, cliInfoStyle.Render(setupEmbeddingAddress(probe.EmbeddingEndpoint))); err != nil {
 		return err
 	}
 	send, err := confirmSetup(in, out, "Send the probe now? [y/N] ")
@@ -673,16 +683,16 @@ This probe runs on the computer running setup. Once enabled, the server contacts
 		return err
 	}
 	if !send {
-		_, err := fmt.Fprintln(out, "Embedding probe skipped.")
+		_, err := fmt.Fprintln(out, cliInfoStyle.Render("Embedding probe skipped."))
 		return err
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := vectorstore.NewEmbedder(probe).Probe(probeCtx, "Nogon embedding connection test."); err != nil {
-		_, err := fmt.Fprintln(out, setupEmbeddingProbeError(err))
+		_, err := fmt.Fprintln(out, cliErrorStyle.Render(setupEmbeddingProbeError(err)))
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "Embedding probe passed with %d dimensions.\n", probe.Dimensions); err != nil {
+	if _, err := fmt.Fprintln(out, cliSuccessStyle.Render(fmt.Sprintf("Embedding probe passed with %d dimensions.", probe.Dimensions))); err != nil {
 		return err
 	}
 	return showSetupEmbeddingSettings(out, c, probe)
@@ -692,14 +702,14 @@ func promptSetupEmbedding(in *bufio.Reader, out io.Writer, probe *config.Semanti
 	probe.Enable = true
 	probe.APIKey = ""
 	probe.Headers = map[string]string{}
-	endpoint, err := setupAnswer(in, out, fmt.Sprintf("Embedding endpoint [%s] ", setupEmbeddingAddress(probe.EmbeddingEndpoint)))
+	endpoint, err := setupAnswer(in, out, fmt.Sprintf("Embedding endpoint [%s] ", cliInfoStyle.Render(setupEmbeddingAddress(probe.EmbeddingEndpoint))))
 	if err != nil {
 		return err
 	}
 	if endpoint != "" {
 		probe.EmbeddingEndpoint = endpoint
 	}
-	model, err := setupAnswer(in, out, fmt.Sprintf("Embedding model [%q] ", probe.EmbeddingModel))
+	model, err := setupAnswer(in, out, fmt.Sprintf("Embedding model [%s] ", cliInfoStyle.Render(strconv.Quote(probe.EmbeddingModel))))
 	if err != nil {
 		return err
 	}
@@ -707,7 +717,7 @@ func promptSetupEmbedding(in *bufio.Reader, out io.Writer, probe *config.Semanti
 		probe.EmbeddingModel = model
 	}
 	for {
-		dimensions, err := setupAnswer(in, out, fmt.Sprintf("Expected embedding dimensions [%d] ", probe.Dimensions))
+		dimensions, err := setupAnswer(in, out, fmt.Sprintf("Expected embedding dimensions [%s] ", cliInfoStyle.Render(strconv.Itoa(probe.Dimensions))))
 		if err != nil || dimensions == "" {
 			return err
 		}
@@ -715,7 +725,7 @@ func promptSetupEmbedding(in *bufio.Reader, out io.Writer, probe *config.Semanti
 			probe.Dimensions = n
 			return nil
 		}
-		if _, err := fmt.Fprintln(out, "Enter a positive number of dimensions."); err != nil {
+		if _, err := fmt.Fprintln(out, cliErrorStyle.Render("Enter a positive number of dimensions.")); err != nil {
 			return err
 		}
 	}
@@ -765,7 +775,7 @@ func reportSetupEmbeddingValidation(out io.Writer, err error) error {
 	if field, ok := errors.AsType[config.FieldError](err); ok && strings.HasPrefix(field.Path, "semantic_search.") {
 		message = field.Error()
 	}
-	_, err = fmt.Fprintln(out, "Embedding probe skipped. "+message)
+	_, err = fmt.Fprintln(out, cliErrorStyle.Render("Embedding probe skipped."), message)
 	return err
 }
 
@@ -794,9 +804,9 @@ func setupEmbeddingProbeError(err error) string {
 
 func showSetupEmbeddingSettings(out io.Writer, c *config.Config, probe *config.SemanticSearch) error {
 	if _, err := fmt.Fprintf(out, `To apply the tested values, open Semantic search in Instance settings at %s
-Enable semantic search and enter the tested endpoint, model %q, and %d dimensions. Enter credentials there if required.
+Enable semantic search and enter the tested endpoint, model %s, and %s dimensions. Enter credentials there if required.
 Choose Save and apply, then review and confirm changes to the embedding destination.
-`, c.BaseURL("/settings"), probe.EmbeddingModel, probe.Dimensions); err != nil {
+`, cliInfoStyle.Render(c.BaseURL("/settings")), cliInfoStyle.Render(strconv.Quote(probe.EmbeddingModel)), cliInfoStyle.Render(strconv.Itoa(probe.Dimensions))); err != nil {
 		return err
 	}
 	locked := false
@@ -805,9 +815,9 @@ Choose Save and apply, then review and confirm changes to the embedding destinat
 		var message string
 		switch source := c.Source(path); source.Kind {
 		case "file":
-			message = fmt.Sprintf("%s is managed in the main configuration at %q.", path, source.Name)
+			message = fmt.Sprintf("%s is managed in the main configuration at %s.", cliBoldStyle.Render(path), cliInfoStyle.Render(strconv.Quote(source.Name)))
 		case "environment":
-			message = fmt.Sprintf("%s is managed by %s.", path, source.Name)
+			message = fmt.Sprintf("%s is managed by %s.", cliBoldStyle.Render(path), cliInfoStyle.Render(source.Name))
 		}
 		if message != "" {
 			locked = true
@@ -826,7 +836,7 @@ Choose Save and apply, then review and confirm changes to the embedding destinat
 }
 
 func setupAnswer(in *bufio.Reader, out io.Writer, prompt string) (string, error) {
-	if _, err := fmt.Fprint(out, prompt); err != nil {
+	if _, err := fmt.Fprint(out, cliBoldStyle.Render(prompt)); err != nil {
 		return "", err
 	}
 	line, err := in.ReadString('\n')
@@ -848,13 +858,13 @@ func confirmSetup(in *bufio.Reader, out io.Writer, prompt string) (bool, error) 
 		case "", "n", "no":
 			return false, nil
 		}
-		if _, err := fmt.Fprintln(out, "Enter yes or no."); err != nil {
+		if _, err := fmt.Fprintln(out, cliErrorStyle.Render("Enter yes or no.")); err != nil {
 			return false, err
 		}
 	}
 }
 
 func cancelSetup(out io.Writer) error {
-	_, err := fmt.Fprintln(out, "Setup canceled. No configuration was written.")
+	_, err := fmt.Fprintln(out, cliInfoStyle.Render("Setup canceled."), "No configuration was written.")
 	return err
 }

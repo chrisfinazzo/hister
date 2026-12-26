@@ -11,13 +11,16 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/asciimoo/nogon/config"
 
+	"github.com/charmbracelet/x/ansi"
 	"gopkg.in/yaml.v3"
 )
 
@@ -74,6 +77,43 @@ func TestSetupRequiresInteractiveTerminal(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("setup created files: %v, %v", entries, err)
+	}
+}
+
+func TestSetupUsesCLIStylesAndRespectsOutputProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name, force, noColor string
+		styled               bool
+	}{
+		{name: "color enabled", force: "1", styled: true},
+		{name: "redirected output"},
+		{name: "no color", force: "1", noColor: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setupTestHome(t)
+			t.Setenv("TERM", "xterm-256color")
+			t.Setenv("CLICOLOR", "")
+			t.Setenv("CLICOLOR_FORCE", tc.force)
+			t.Setenv("NO_COLOR", tc.noColor)
+			t.Setenv("TTY_FORCE", "")
+			filename := filepath.Join(dir, "setup config.yml")
+			out, err := executeSetup(t, strings.NewReader("\n\nyes\nno\n"), "--config", filename)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plain := ansi.Strip(out)
+			for _, part := range []string{"Config file:", strconv.Quote(filename), "Save this configuration?", "Config file created."} {
+				if !strings.Contains(plain, part) {
+					t.Errorf("setup omitted %q: %q", part, plain)
+				}
+				if tc.styled && !regexp.MustCompile(`\x1b\[[0-9;]*m`+regexp.QuoteMeta(part)).MatchString(out) {
+					t.Errorf("setup did not style %q in color output", part)
+				}
+			}
+			if !tc.styled && out != plain {
+				t.Errorf("plain setup output contained ANSI sequences: %q", out)
+			}
+		})
 	}
 }
 
