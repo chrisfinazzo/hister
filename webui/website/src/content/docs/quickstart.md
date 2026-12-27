@@ -13,7 +13,7 @@ First [install the Nogon binary](installing). You can use guided setup or start 
 
 ## Guided Setup
 
-On the computer that will host Nogon, open a terminal and run `nogon setup`. Choose a data directory and personal or shared access, then review the configuration before saving. For shared access, have an HTTPS address and a reverse proxy ready. Follow the prompt to create the first administrator while Nogon is stopped. See [Server Setup](server-setup#guided-shared-setup).
+Run `nogon setup` on the server computer. If you downloaded the binary, run `./nogon setup` on Linux or macOS, or `.\nogon.exe setup` in PowerShell. Choose a data directory and personal or shared access. For shared access, see [Server Setup](server-setup#guided-shared-setup) for the HTTPS and administrator setup steps.
 
 Press Enter to accept the default shown in brackets. When several answers are listed, the default is capitalized. Review the configuration before accepting the save prompt.
 

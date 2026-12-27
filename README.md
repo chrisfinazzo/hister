@@ -12,6 +12,10 @@ Nogon is a private search engine for the pages you visit and the files you keep.
 
 ## Quickstart
 
+For guided setup, run `nogon setup` in a terminal on the computer that will host Nogon. Setup helps you choose where to store data, configure personal or shared access, and verify your first search. See the [guided setup walkthrough](https://nogon.eu/docs/quickstart#guided-setup).
+
+To start a local server with the defaults, follow these steps.
+
 1. Download the binary for your platform from the [latest release](https://github.com/asciimoo/nogon/releases/latest), then rename it to `nogon` (`nogon.exe` on Windows).
 
 2. On Linux or macOS, make it executable:

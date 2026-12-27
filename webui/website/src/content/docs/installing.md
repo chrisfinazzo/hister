@@ -21,7 +21,7 @@ The `nogon` program contains both the search server and the terminal client. If 
 
 </nav>
 
-After installation, follow the [quickstart guide](quickstart) to connect your browser and find your first page.
+After installation, use `nogon setup` to choose your data directory and configure personal or shared access. Follow [Guided Setup](quickstart#guided-setup) or [start a local server with the defaults](quickstart#running-the-server).
 
 New releases provide Nogon binaries. Older downloads and package listings may
 still use the Hister name. If your installation provides `hister`, use that
