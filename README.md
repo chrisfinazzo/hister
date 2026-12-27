@@ -30,21 +30,33 @@ Nogon is a private search engine for the pages you visit and the files you keep.
 
    Keep this terminal open while using Nogon. The server must be running to index pages and search them.
 
-4. Open <http://127.0.0.1:4433> and install the browser extension for [Firefox](https://addons.mozilla.org/en-US/firefox/addon/nogon/) or [Chrome](https://chromewebstore.google.com/detail/nogon/cciilamhchpmbdnniabclekddabkifhb).
+4. Open <http://127.0.0.1:4433> and follow the setup for your browser in the [support table](#browser-support).
 
-5. Visit a web page with the extension enabled, then return to Nogon and search for a phrase from that page to find your first indexed result.
+5. With automatic capture enabled, visit a web page, then return to Nogon and search for a phrase from that page to find your first indexed result.
 
 No configuration is required for a local personal setup. See the [complete quickstart](https://nogon.eu/docs/quickstart) to choose what Nogon indexes.
 
-To search existing content, [import browser history](https://nogon.eu/docs/import#importing-browser-history), [import browser bookmarks](https://nogon.eu/docs/import#importing-browser-bookmarks), [index local directories](https://nogon.eu/docs/configuration#local-directory-indexing), or [import files](https://nogon.eu/docs/import#importing-files).
+To search existing files, [index local directories](https://nogon.eu/docs/configuration#local-directory-indexing) or [import files](https://nogon.eu/docs/import#importing-files).
 
 Alternative installation methods include Homebrew (`brew install nogon`), Docker, and Nix. See the [installation guide](https://nogon.eu/docs/installing) for instructions.
+
+## Browser support
+
+| Browser                    | Save pages as you browse                                                                                      | Import history                               | Import bookmarks |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------- |
+| Firefox                    | [Firefox extension](https://addons.mozilla.org/en-US/firefox/addon/nogon/), including Android                 | Yes                                          | Yes              |
+| Chrome, Chromium, and Edge | [Chrome Web Store extension](https://chromewebstore.google.com/detail/nogon/cciilamhchpmbdnniabclekddabkifhb) | Yes                                          | Yes              |
+| Safari                     | [Nogon userscript in Tampermonkey](https://nogon.eu/docs/browser-extension#safari) on Mac, iPhone, and iPad   | [macOS](https://nogon.eu/docs/import#safari) | No               |
+| qutebrowser                | [Nogon companion](https://nogon.eu/docs/browser-extension#qutebrowser)                                        | No                                           | No               |
+| Ladybird                   | No                                                                                                            | Yes                                          | Yes              |
+
+Imports read existing desktop browser data. See the [history import guide](https://nogon.eu/docs/import#importing-browser-history) and [bookmark import guide](https://nogon.eu/docs/import#importing-browser-bookmarks) for commands and supported browser variants.
 
 ## Features
 
 - **Privacy focused**: No telemetry or mandatory cloud service. Run Nogon locally or on infrastructure you control.
 - **Full text indexing**: Search the actual contents of visited pages and local files, not only titles and URLs.
-- **Automatic browser indexing**: Save newly visited pages with the Firefox or Chrome extension.
+- **Automatic browser indexing**: Save newly visited pages from a [supported browser](#browser-support).
 - **Powerful queries**: Use field filters, phrases, wildcards, negation, aliases, and result priorities.
 - **Optional semantic search**: Find documents by meaning through an embeddings endpoint you configure.
 - **Crawler and browser import**: Index websites or bring in existing browser history and bookmarks.
