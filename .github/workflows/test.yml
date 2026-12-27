@@ -52,10 +52,11 @@ jobs:
         uses: actions/setup-node@v7.2.0
         with:
           node-version: latest
+          cache: npm
 
       - name: Build SPA
         if: steps.changes.outputs.skip != 'true'
-        run: npm ci && sh webui/build.sh
+        run: sh webui/build.sh --ci
 
       - name: Run Go tests
         if: steps.changes.outputs.skip != 'true'
@@ -101,7 +102,11 @@ jobs:
         run: nix build --no-link .#checks.x86_64-linux.compatibility
 
   app-browser-test:
-    name: App browser tests
+    name: App browser tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -143,13 +148,13 @@ jobs:
       - name: Run browser tests
         id: browser-tests
         if: steps.changes.outputs.skip != 'true'
-        run: npm run test:browser -w @nogon/app
+        run: npm run test:browser -w @nogon/app -- --fully-parallel --shard=${{ matrix.shard }}/${{ strategy.job-total }} --global-timeout=1080000
 
       - name: Upload browser failure reports
         if: failure() && steps.browser-tests.outcome == 'failure'
         uses: actions/upload-artifact@v7
         with:
-          name: app-browser-failures
+          name: app-browser-failures-${{ matrix.shard }}
           path: |
             webui/app/playwright-report/
             webui/app/test-results/
