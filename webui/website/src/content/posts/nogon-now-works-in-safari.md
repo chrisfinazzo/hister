@@ -6,14 +6,14 @@ description: 'Use the Nogon userscript to save pages from Safari on your Mac, iP
 ---
 
 Official Safari support in Nogon starts with a userscript that runs in
-Tampermonkey on Mac, iPhone, and iPad. We can build, publish, and maintain
-it entirely outside the Apple developer ecosystem. That makes life easier
-for those of us who develop on Linux.
+[Tampermonkey][tampermonkey-safari] on Mac, iPhone, and iPad. We can build,
+publish, and maintain it entirely outside the Apple developer ecosystem.
+That makes life easier for those of us who develop on Linux.
 
 ## Save your first Safari page
 
-Install Tampermonkey and enable it in Safari. Give it access to the sites you
-want to save, then install the Nogon userscript from the
+Install [Tampermonkey for Safari][tampermonkey-safari] and enable it in Safari.
+Give it access to the sites you want to save, then install the Nogon userscript from the
 [Safari setup guide](/docs/browser-extension#safari).
 
 Open the Extensions menu in Safari, select Tampermonkey, and choose **Configure Nogon**.
@@ -54,3 +54,5 @@ The import reads URLs from Safari history and fetches the pages from those
 addresses. The terminal running the import needs Full Disk Access to read
 the history database. See the [Safari import guide](/docs/import#safari)
 for the steps.
+
+[tampermonkey-safari]: https://www.tampermonkey.net/?browser=safari
