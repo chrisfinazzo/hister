@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -160,6 +161,15 @@ func TestPurgeHistoryPreservesPinnedRecentAndSharedRecords(t *testing.T) {
 func TestPurgeCrawlJobsPreservesResumableWork(t *testing.T) {
 	_, handler := newTokenTestServer(t, false)
 	cutoff := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var jobs []model.CrawlJob
+	var urls []model.CrawlURL
+	allURLs := make(map[string]string)
+	survivors := make(map[string]string)
+	addJob := func(id, status, urlStatus string, updated time.Time) {
+		jobs = append(jobs, model.CrawlJob{ID: id, Status: status, UpdatedAt: updated})
+		urls = append(urls, model.CrawlURL{JobID: id, URL: "https://example.com/" + id, Status: urlStatus})
+		allURLs[id] = urlStatus
+	}
 	for _, job := range []struct {
 		id, status, urlStatus string
 		updated               time.Time
@@ -171,22 +181,20 @@ func TestPurgeCrawlJobsPreservesResumableWork(t *testing.T) {
 		{"pending", model.CrawlJobCompleted, model.CrawlURLPending, cutoff.Add(-time.Second)},
 		{"active", model.CrawlJobCompleted, model.CrawlURLInProgress, cutoff.Add(-time.Second)},
 	} {
-		if err := model.DB.Create(&model.CrawlJob{ID: job.id, Status: job.status, UpdatedAt: job.updated}).Error; err != nil {
-			t.Fatal(err)
-		}
-		if err := model.DB.Create(&model.CrawlURL{JobID: job.id, URL: "https://example.com/" + job.id, Status: job.urlStatus}).Error; err != nil {
-			t.Fatal(err)
+		addJob(job.id, job.status, job.urlStatus, job.updated)
+		if job.id != "expired" {
+			survivors[job.id] = job.urlStatus
 		}
 	}
 	// Cross the purge batch boundary while retaining every resumable job above.
 	for n := range 200 {
-		id := fmt.Sprintf("old-%03d", n)
-		if err := model.DB.Create(&model.CrawlJob{ID: id, Status: model.CrawlJobCompleted, UpdatedAt: cutoff.Add(-time.Second)}).Error; err != nil {
-			t.Fatal(err)
-		}
-		if err := model.DB.Create(&model.CrawlURL{JobID: id, URL: "https://example.com/" + id, Status: model.CrawlURLFailed}).Error; err != nil {
-			t.Fatal(err)
-		}
+		addJob(fmt.Sprintf("old-%03d", n), model.CrawlJobCompleted, model.CrawlURLFailed, cutoff.Add(-time.Second))
+	}
+	if err := model.DB.CreateInBatches(&jobs, 50).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := model.DB.CreateInBatches(&urls, 50).Error; err != nil {
+		t.Fatal(err)
 	}
 	for _, dryRun := range []bool{true, false} {
 		body := fmt.Sprintf(`{"crawl_jobs":true,"before":"2026-01-01T00:00:00Z","dry_run":%t}`, dryRun)
@@ -203,25 +211,30 @@ func TestPurgeCrawlJobsPreservesResumableWork(t *testing.T) {
 		if result.CrawlJobs != 201 || result.CrawlURLs != 201 {
 			t.Fatalf("purge counts=%+v, want 201 jobs and 201 URLs", result)
 		}
-		jobs, err := model.ListCrawlJobs()
-		want := 5
+		want := survivors
 		if dryRun {
-			want = 206
+			want = allURLs
 		}
-		if err != nil || len(jobs) != want {
-			t.Fatalf("remaining jobs=%d, err=%v, want %d", len(jobs), err, want)
+		remainingJobs, err := model.ListCrawlJobs()
+		if err != nil || len(remainingJobs) != len(want) {
+			t.Fatalf("dry run %t: remaining jobs=%d, err=%v, want %d", dryRun, len(remainingJobs), err, len(want))
 		}
-		for _, job := range jobs {
-			if !dryRun && job.ID == "expired" {
-				t.Fatal("expired job remains")
-			}
-			if n, err := model.CountCrawlURLs(job.ID); err != nil || n != 1 {
-				t.Fatalf("job %s URLs=%d, err=%v", job.ID, n, err)
+		for _, job := range remainingJobs {
+			if _, ok := want[job.ID]; !ok {
+				t.Errorf("dry run %t: unexpected job %s", dryRun, job.ID)
 			}
 		}
-	}
-	if n, err := model.CountCrawlURLs("expired"); err != nil || n != 0 {
-		t.Fatalf("purged job URLs=%d, err=%v", n, err)
+		var remainingURLs []model.CrawlURL
+		if err := model.DB.Find(&remainingURLs).Error; err != nil {
+			t.Fatal(err)
+		}
+		got := make(map[string]string, len(remainingURLs))
+		for _, entry := range remainingURLs {
+			got[entry.JobID] = entry.Status
+		}
+		if len(remainingURLs) != len(want) || !maps.Equal(got, want) {
+			t.Fatalf("dry run %t: found %d crawl URLs with unexpected job IDs or statuses, want %d matching URLs", dryRun, len(remainingURLs), len(want))
+		}
 	}
 }
 

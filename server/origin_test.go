@@ -242,7 +242,7 @@ func TestSearchProxyAndNativeClients(t *testing.T) {
 }
 
 func TestNativeTokenOnAlternateHost(t *testing.T) {
-	cfg, handler, _, user := newUserDeletionTestServer(t)
+	cfg, handler, user := newUserAPITestServer(t)
 	headers := map[string]string{"Host": "backend:4433", "X-Access-Token": user.Token}
 	rec := testutil.ServeHTTP(t, handler, http.MethodGet, "/api/profile", nil, headers)
 	var profile struct {

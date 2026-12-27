@@ -335,15 +335,16 @@ func TestChunkText_TokenCountAccurate(t *testing.T) {
 }
 
 func TestChunkText_CJKSentenceChunking(t *testing.T) {
-	// CJK text with 3 clear sentences (each 5 CJK chars + terminator = ~6 tokens).
-	text := "这是第一句话。这是第二句话。这是第三句话。"
-	chunks := ChunkText(text, 7, 0)
-	toks := len(tokenize(text))
-	if toks <= 7 {
-		t.Skip("text fits in one chunk, nothing to test for splitting")
+	sentences := []string{"这是第一句话。", "这是第二句话。", "这是第三句话。"}
+	// The budget allows part of the next sentence to fit in each chunk.
+	chunks := ChunkText(strings.Join(sentences, ""), 9, 0)
+	if len(chunks) != len(sentences) {
+		t.Fatalf("got %d chunks for %d sentences: %#v", len(chunks), len(sentences), chunks)
 	}
-	if len(chunks) < 2 {
-		t.Errorf("expected sentence-level splitting of CJK text, got %d chunk(s)", len(chunks))
+	for i, want := range sentences {
+		if got := chunks[i].Text; got != want {
+			t.Errorf("chunk %d = %q, want %q", i, got, want)
+		}
 	}
 }
 

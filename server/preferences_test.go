@@ -46,7 +46,7 @@ func patchPreferences(t *testing.T, handler http.Handler, headers map[string]str
 }
 
 func TestCurrentAccountPreferences(t *testing.T) {
-	_, handler, _, _ := newUserDeletionTestServer(t)
+	_, handler, _ := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	headers := map[string]string{"Authorization": "Bearer " + alice.Token}
 	initial := getPreferences(t, handler, headers)
@@ -68,7 +68,7 @@ func TestCurrentAccountPreferences(t *testing.T) {
 }
 
 func TestPreferenceRevisionBelongsToCurrentAccount(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	aliceHeaders := map[string]string{"X-Access-Token": alice.Token}
 	adminHeaders := map[string]string{"X-Access-Token": admin.Token, "X-Nogon-Target-User-ID": fmt.Sprint(alice.ID)}
@@ -99,7 +99,7 @@ func TestPreferenceContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &contract); err != nil {
 		t.Fatal(err)
 	}
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	headers := map[string]string{"X-Access-Token": admin.Token}
 	docs := testutil.ServeHTTP(t, handler, http.MethodGet, "/api", nil, headers)
 	var endpoints []struct {
@@ -151,7 +151,7 @@ func TestPreferenceContract(t *testing.T) {
 }
 
 func TestPreferencePatchRequestValidation(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	headers := map[string]string{"X-Access-Token": admin.Token}
 	before := getPreferences(t, handler, headers)
 	prefix := fmt.Sprintf(`{"revision":%q,"changes":`, before.Revision)
@@ -194,7 +194,7 @@ func TestPreferencePatchRequestValidation(t *testing.T) {
 }
 
 func TestPreferencesRequireNamedAccount(t *testing.T) {
-	cfg, handler, idx, _ := newUserDeletionTestServer(t)
+	cfg, handler, _ := newUserAPITestServer(t)
 	checkDenied := func(t *testing.T, handler http.Handler, headers map[string]string) {
 		t.Helper()
 		for _, method := range []string{http.MethodGet, http.MethodPatch} {
@@ -208,10 +208,10 @@ func TestPreferencesRequireNamedAccount(t *testing.T) {
 	cfg.App.UserHandling = false
 	cfg.App.AccessToken = ""
 	t.Run("installation without authentication", func(t *testing.T) {
-		checkDenied(t, registerEndpoints(cfg, idx), map[string]string{"Sec-Fetch-Site": "same-origin"})
+		checkDenied(t, registerEndpoints(cfg, nil), map[string]string{"Sec-Fetch-Site": "same-origin"})
 	})
 	cfg.App.AccessToken = "secret"
-	tokenServer := registerEndpoints(cfg, idx)
+	tokenServer := registerEndpoints(cfg, nil)
 	t.Run("shared bearer token", func(t *testing.T) {
 		checkDenied(t, tokenServer, map[string]string{"Authorization": "Bearer secret"})
 	})
@@ -222,7 +222,7 @@ func TestPreferencesRequireNamedAccount(t *testing.T) {
 }
 
 func TestPreferenceBrowserSessionAndCSRF(t *testing.T) {
-	_, handler, _, _ := newUserDeletionTestServer(t)
+	_, handler, _ := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	login := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/login", strings.NewReader(`{"username":"alice","password":"password123"}`), map[string]string{"Sec-Fetch-Site": "same-origin"})
 	cookie := responseSessionCookie(t, login)

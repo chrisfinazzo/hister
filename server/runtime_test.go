@@ -520,10 +520,7 @@ func TestSettingsOrdinaryAppAndServerApply(t *testing.T) {
 					t.Fatal(err)
 				}
 				token = admin.Token
-				ordinary, err := model.CreateUser("reader", "password123", false)
-				if err != nil {
-					t.Fatal(err)
-				}
+				ordinary := testutil.CreateUser(t, "reader")
 				ordinaryToken = ordinary.Token
 			}
 			headers := map[string]string{"Origin": "nogon://", "X-Access-Token": token, "Content-Type": "application/json"}
@@ -880,9 +877,7 @@ func TestSettingsDirectoryOwnerRemovedWhileDraining(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := model.CreateUser("directory-owner", "password123", false); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CreateUser(t, "directory-owner")
 	headers := map[string]string{"Origin": "nogon://", "X-Access-Token": admin.Token}
 	revision, _ := readConfigurationState(t, handler, headers)
 	held := make(chan struct{})
@@ -1449,15 +1444,16 @@ func TestFullReloadAllowsMissingRecoveryAdministrator(t *testing.T) {
 		t.Run(account, func(t *testing.T) {
 			cfg, handler, _ := newReloadTestServer(t, false)
 			var admin *model.User
-			if account == "ordinary" || account == "administrator" || account == "oidc administrator" {
+			switch account {
+			case "ordinary":
+				admin = testutil.CreateUser(t, "owner")
+			case "administrator":
+				admin = testutil.CreateAdmin(t, "owner")
+			case "oidc administrator":
 				var err error
-				if account == "oidc administrator" {
-					admin, err = model.CreateOAuthUser("owner", "oidc-owner@example.com")
-					if err == nil {
-						admin, err = model.SyncOAuthAdmin(admin.OAuthID, true)
-					}
-				} else {
-					admin, err = model.CreateUser("owner", "password123", account == "administrator")
+				admin, err = model.CreateOAuthUser("owner", "oidc-owner@example.com")
+				if err == nil {
+					admin, err = model.SyncOAuthAdmin(admin.OAuthID, true)
 				}
 				if err != nil {
 					t.Fatal(err)
@@ -1555,8 +1551,10 @@ func TestRuntimeWarnsAboutUnavailableAdministration(t *testing.T) {
 					if err == nil && tc.account == "administrator" {
 						user, err = model.SyncOAuthAdmin(user.OAuthID, true)
 					}
+				} else if tc.account == "ordinary" {
+					user = testutil.CreateUser(t, "owner")
 				} else {
-					user, err = model.CreateUser("owner", "password123", tc.account != "ordinary")
+					user = testutil.CreateAdmin(t, "owner")
 				}
 				if err != nil {
 					t.Fatal(err)
@@ -1662,10 +1660,7 @@ func TestSettingsSaveRechecksActorAfterDraining(t *testing.T) {
 			})
 			t.Cleanup(func() { Endpoints = oldEndpoints })
 			cfg, handler, _ := newReloadTestServer(t, true)
-			actor, err := model.CreateUser("saving-admin", "password123", true)
-			if err != nil {
-				t.Fatal(err)
-			}
+			actor := testutil.CreateAdmin(t, "saving-admin")
 			headers := map[string]string{"Origin": "nogon://", "X-Access-Token": actor.Token}
 			revision, _ := readConfigurationState(t, handler, headers)
 			held := make(chan struct{})

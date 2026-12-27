@@ -5,6 +5,7 @@ package model_test
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -12,6 +13,13 @@ import (
 	"github.com/asciimoo/nogon/server/model"
 	"github.com/asciimoo/nogon/server/testutil"
 )
+
+func BenchmarkCreateUserFixture(b *testing.B) {
+	testutil.InitModel(b)
+	for i := 0; b.Loop(); i++ {
+		testutil.CreateUser(b, "fixture-"+strconv.Itoa(i))
+	}
+}
 
 func TestUserPreferenceOverrides(t *testing.T) {
 	testutil.InitModel(t)

@@ -1,13 +1,17 @@
 package testutil
 
 import (
+	"crypto/rand"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/asciimoo/nogon/config"
 	"github.com/asciimoo/nogon/server/model"
@@ -49,10 +53,31 @@ func InitModelWithConfig(t testing.TB, cfg *config.Config) {
 	}
 }
 
+// Test accounts share a known password and a low cost hash so login tests can
+// use real password verification. Each account still has its own row and token.
+var fixturePasswordHash = sync.OnceValues(func() (string, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcrypt.MinCost)
+	return string(hash), err
+})
+
 func CreateUser(t testing.TB, username string) *model.User {
 	t.Helper()
-	u, err := model.CreateUser(username, "password123", false)
+	return createAccount(t, username, false)
+}
+
+func CreateAdmin(t testing.TB, username string) *model.User {
+	t.Helper()
+	return createAccount(t, username, true)
+}
+
+func createAccount(t testing.TB, username string, isAdmin bool) *model.User {
+	t.Helper()
+	hash, err := fixturePasswordHash()
 	if err != nil {
+		t.Fatalf("failed to hash test password: %v", err)
+	}
+	u := &model.User{Username: username, Password: hash, Token: rand.Text(), IsAdmin: isAdmin}
+	if err := model.DB.Create(u).Error; err != nil {
 		t.Fatalf("failed to create test user %q: %v", username, err)
 	}
 	return u

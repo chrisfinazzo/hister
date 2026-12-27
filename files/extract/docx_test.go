@@ -38,7 +38,8 @@ func TestExtractDOCXPreservesParagraphFormatting(t *testing.T) {
 			t.Errorf("DOCX HTML %q does not contain %q", result.HTML, want)
 		}
 	}
-	if result.Title != "Document title" || !strings.Contains(result.Text, "Section heading\n\nIndented\ttext & <script>alert(1)</script>\n\nAnother paragraph.") {
+	const wantText = "Document title\n\nSection heading\n\nIndented\ttext & <script>alert(1)</script>\n\nAnother paragraph."
+	if result.Title != "Document title" || result.Text != wantText {
 		t.Fatalf("formatting changed searchable text or title: %#v", result)
 	}
 }
@@ -86,7 +87,7 @@ func TestDOCXFormattingLimits(t *testing.T) {
 	parser := New(config.PDFParser{})
 	// HTML escaping can exceed the limit even when the searchable text fits.
 	text := strings.Repeat("&", 7<<20)
-	result, err := parser.Extract(context.Background(), "report.docx", buildDocx(t, []docxTestParagraph{{text: text}}))
+	result, err := parser.Extract(context.Background(), "report.docx", buildDocxWithCDATA(t, text))
 	if !errors.Is(err, ErrExtractedContentTooLarge) || result != (Result{}) {
 		t.Fatalf("oversized DOCX HTML returned %d bytes and error %v", len(result.HTML), err)
 	}
@@ -94,6 +95,37 @@ func TestDOCXFormattingLimits(t *testing.T) {
 	if !errors.Is(err, ErrExtractedContentTooLarge) || preview != (RenderResult{}) {
 		t.Fatalf("oversized DOCX preview returned %d bytes and error %v", len(preview.Content), err)
 	}
+}
+
+func buildDocxWithCDATA(t *testing.T, text string) []byte {
+	t.Helper()
+	base := buildDocx(t, []docxTestParagraph{{text: "Document body"}})
+	archive, err := zip.NewReader(bytes.NewReader(base), int64(len(base)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	writer := zip.NewWriter(&buf)
+	for _, entry := range archive.File {
+		if entry.Name == "word/document.xml" {
+			continue
+		}
+		if err := writer.Copy(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// CDATA keeps the XML compact while producing the same expanded HTML.
+	part, err := writer.CreateHeader(&zip.FileHeader{Name: "word/document.xml", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(part, `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t><![CDATA[%s]]></w:t></w:r></w:p></w:body></w:document>`, text); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 func TestExtractDocxTextLimitsUncompressedContent(t *testing.T) {
@@ -149,31 +181,6 @@ func TestExtractDocxTextLimitsUncompressedContent(t *testing.T) {
 				t.Fatalf("DOCX at limit returned text %q and error %v", text, err)
 			}
 		})
-	}
-}
-
-func TestExtractDocxTextUsesStyledTitleAndParagraphs(t *testing.T) {
-	docxData := buildDocx(t, []docxTestParagraph{
-		{style: domain.StyleIDTitle, text: "Document title"},
-		{text: "First body paragraph."},
-		{text: "Second body paragraph."},
-	})
-
-	text, title, _, err := extractDocxContent(docxData)
-	if err != nil {
-		t.Fatalf("extractDocxText failed: %v", err)
-	}
-	if title != "Document title" {
-		t.Fatalf("title = %q, want %q", title, "Document title")
-	}
-	for _, want := range []string{
-		"Document title",
-		"First body paragraph.",
-		"Second body paragraph.",
-	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("text %q missing %q", text, want)
-		}
 	}
 }
 

@@ -151,6 +151,9 @@ func TestSetupSavesPrivateSharedConfigurationAndGuidesFirstAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("resume bootstrap", func(t *testing.T) {
+		// Probe an offline listener even if Nogon is running on its default port.
+		t.Setenv("NOGON_PORT", "")
+		t.Setenv("NOGON__SERVER__ADDRESS", "127.0.0.1:0")
 		out, err := executeSetup(t, strings.NewReader("1\nno\n"), "--config", filename)
 		if err != nil || !strings.Contains(out, "existing administrator account") || !strings.Contains(out, "nogon user create --offline --admin") {
 			t.Fatalf("setup did not explain how to resume bootstrap: %v, %s", err, out)

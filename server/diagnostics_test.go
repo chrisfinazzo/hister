@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/asciimoo/nogon/server/model"
 	"github.com/asciimoo/nogon/server/testutil"
 	"github.com/asciimoo/nogon/server/types"
 )
@@ -52,10 +51,7 @@ func TestDiagnosticsRequiresAdminInMultiUserMode(t *testing.T) {
 	}
 	testutil.InitModelWithConfig(t, cfg)
 	sessionStore = newSessionStore([]byte(strings.Repeat("x", 32)), cfg.BaseURL(""), sessionMaxAge)
-	admin, err := model.CreateUser("admin", "password123", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	admin := testutil.CreateAdmin(t, "admin")
 	user := testutil.CreateUser(t, "alice")
 	handler := registerEndpoints(cfg, newServerTestIndexer(t, cfg))
 	for _, tc := range []struct {

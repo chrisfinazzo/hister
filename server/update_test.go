@@ -28,10 +28,7 @@ func TestUpdateDocumentsAuthorizationScopeAndVersionMove(t *testing.T) {
 	}
 	testutil.InitModelWithConfig(t, cfg)
 	sessionStore = newSessionStore([]byte(strings.Repeat("x", 32)), cfg.BaseURL(""), sessionMaxAge)
-	admin, err := model.CreateUser("admin", "password123", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	admin := testutil.CreateAdmin(t, "admin")
 	alice := testutil.CreateUser(t, "alice")
 	target := testutil.CreateUser(t, "target")
 	idx := newServerTestIndexer(t, cfg)

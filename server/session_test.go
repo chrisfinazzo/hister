@@ -471,7 +471,7 @@ func TestUserSessionStoresAccountReferenceAndRejectsDeletedUser(t *testing.T) {
 }
 
 func TestPasswordResetRevokesUserSessions(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	login := func(username, password string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -537,7 +537,7 @@ func TestPasswordResetRevokesUserSessions(t *testing.T) {
 }
 
 func TestPasswordResetRevokesLegacyUserSession(t *testing.T) {
-	_, handler, _, _ := newUserDeletionTestServer(t)
+	_, handler, _ := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	// Sessions saved by earlier versions contain the account ID without a version.
 	data, err := encodeSessionValues(map[any]any{"user_id": alice.ID})
@@ -570,7 +570,7 @@ func TestPasswordResetRevokesLegacyUserSession(t *testing.T) {
 }
 
 func TestFailedPasswordResetPreservesSession(t *testing.T) {
-	_, handler, _, _ := newUserDeletionTestServer(t)
+	_, handler, _ := newUserAPITestServer(t)
 	testutil.CreateUser(t, "alice")
 	login := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/login", strings.NewReader(`{"username":"alice","password":"password123"}`), map[string]string{"Origin": "nogon://"})
 	cookie := responseSessionCookie(t, login)
@@ -599,7 +599,7 @@ func TestFailedPasswordResetPreservesSession(t *testing.T) {
 	}
 }
 
-func newUserDeletionTestServer(t *testing.T) (*config.Config, http.Handler, *indexer.Indexer, *model.User) {
+func newUserAPITestConfig(t *testing.T) (*config.Config, *model.User) {
 	t.Helper()
 	cfg := testutil.ModelConfig(t)
 	cfg.App.UserHandling = true
@@ -612,10 +612,18 @@ func newUserDeletionTestServer(t *testing.T) (*config.Config, http.Handler, *ind
 	}
 	testutil.InitModelWithConfig(t, cfg)
 	sessionStore = newSessionStore([]byte(strings.Repeat("x", 32)), cfg.BaseURL(""), sessionMaxAge)
-	admin, err := model.CreateUser("admin", "password123", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	return cfg, testutil.CreateAdmin(t, "admin")
+}
+
+func newUserAPITestServer(t *testing.T) (*config.Config, http.Handler, *model.User) {
+	t.Helper()
+	cfg, admin := newUserAPITestConfig(t)
+	return cfg, registerEndpoints(cfg, nil), admin
+}
+
+func newUserDeletionTestServer(t *testing.T) (*config.Config, http.Handler, *indexer.Indexer, *model.User) {
+	t.Helper()
+	cfg, admin := newUserAPITestConfig(t)
 	idx := newServerTestIndexer(t, cfg)
 	return cfg, registerEndpoints(cfg, idx), idx, admin
 }
@@ -859,9 +867,7 @@ func TestDeleteUserByIDAPILastAdmin(t *testing.T) {
 	if count, err := idx.CountByQuery("*", &admin.ID); err != nil || count != 1 {
 		t.Fatalf("last administrator deletion purged documents: count = %d, error = %v", count, err)
 	}
-	if _, err := model.CreateUser("other-admin", "password123", true); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CreateAdmin(t, "other-admin")
 	response = testutil.ServeHTTP(t, handler, http.MethodDelete, path, nil, headers)
 	if response.Code != http.StatusOK {
 		t.Fatalf("administrator self deletion with another admin: %d %s", response.Code, response.Body)
@@ -914,11 +920,11 @@ func assertUserDeletionError(t *testing.T, response *httptest.ResponseRecorder, 
 }
 
 func TestUserReadAPI(t *testing.T) {
-	cfg, _, idx, admin := newUserDeletionTestServer(t)
+	cfg, admin := newUserAPITestConfig(t)
 	if err := cfg.UpdateBaseURL("http://127.0.0.1:4433/nogon"); err != nil {
 		t.Fatal(err)
 	}
-	handler := registerEndpoints(cfg, idx)
+	handler := registerEndpoints(cfg, nil)
 	alice := testutil.CreateUser(t, "alice")
 	bob := testutil.CreateUser(t, "bob")
 	literal := testutil.CreateUser(t, "a%_' OR 1=1 --")
@@ -1033,7 +1039,7 @@ func TestUserReadAPI(t *testing.T) {
 }
 
 func TestUserReadAPIAuthorization(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	user := testutil.CreateUser(t, "alice")
 	login := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/login", strings.NewReader(`{"username":"admin","password":"password123"}`), map[string]string{"Origin": "nogon://"})
 	if login.Code != http.StatusOK {
@@ -1062,7 +1068,7 @@ func TestUserReadAPIAuthorization(t *testing.T) {
 }
 
 func TestUserReadAPIValidation(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	for _, path := range []string{
 		"/api/users?limit=0", "/api/users?limit=-1", "/api/users?limit=101", "/api/users?limit=x", "/api/users?limit=",
 		"/api/users?after_id=-1", "/api/users?after_id=18446744073709551615", "/api/users?after_id=x",
@@ -1099,7 +1105,7 @@ func TestUserReadAPIRequiresUserHandling(t *testing.T) {
 }
 
 func TestUserReadAPIPaginationLimits(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	for i := range 100 {
 		name := fmt.Sprintf("user-%03d", i)
 		if _, err := model.CreateOAuthUser(name, name); err != nil {
@@ -1131,7 +1137,7 @@ func TestUserReadAPIPaginationLimits(t *testing.T) {
 }
 
 func TestUserReadAPIDatabaseErrors(t *testing.T) {
-	cfg, _, _, _ := newUserDeletionTestServer(t)
+	cfg, _ := newUserAPITestConfig(t)
 	db, err := model.DB.DB()
 	if err != nil {
 		t.Fatal(err)
@@ -1156,11 +1162,11 @@ func TestUserReadAPIDatabaseErrors(t *testing.T) {
 }
 
 func TestCreateUserAPI(t *testing.T) {
-	cfg, _, idx, admin := newUserDeletionTestServer(t)
+	cfg, admin := newUserAPITestConfig(t)
 	if err := cfg.UpdateBaseURL("http://127.0.0.1:4433/nogon"); err != nil {
 		t.Fatal(err)
 	}
-	handler := registerEndpoints(cfg, idx)
+	handler := registerEndpoints(cfg, nil)
 	for _, tc := range []struct {
 		username string
 		password string
@@ -1214,7 +1220,7 @@ func TestCreateUserAPI(t *testing.T) {
 }
 
 func TestCreateUserAPIValidation(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	for _, tc := range []struct {
 		name string
 		body string
@@ -1256,7 +1262,7 @@ func TestCreateUserAPIValidation(t *testing.T) {
 }
 
 func TestCreateUserAPIDuplicate(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	response := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/users", strings.NewReader(`{"username":"admin","password":"replacement","is_admin":false}`), map[string]string{"X-Access-Token": admin.Token, "Origin": "nogon://"})
 	var result map[string]string
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != http.StatusConflict || result["code"] != "username_exists" {
@@ -1269,7 +1275,7 @@ func TestCreateUserAPIDuplicate(t *testing.T) {
 }
 
 func TestCreateUserAPIAuthorization(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	user := testutil.CreateUser(t, "alice")
 	for _, token := range []string{"", "invalid", user.Token} {
 		response := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/users", strings.NewReader(`{"username":"unauthorized","password":"password123","is_admin":true}`), map[string]string{"Authorization": "Bearer " + token, "Origin": "nogon://"})
@@ -1331,7 +1337,7 @@ func TestCreateUserAPIRequiresUserHandling(t *testing.T) {
 }
 
 func TestCreateUserAPIBodyLimit(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	for _, knownLength := range []bool{true, false} {
 		// Trailing whitespace must still count toward the limit before an account is created.
 		req := testutil.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"username":"alice","password":"password123"}`+strings.Repeat(" ", int(maxRequestBodyBytes))))
@@ -1353,7 +1359,7 @@ func TestCreateUserAPIBodyLimit(t *testing.T) {
 }
 
 func TestCreateUserAPIDatabaseError(t *testing.T) {
-	cfg, _, _, _ := newUserDeletionTestServer(t)
+	cfg, _ := newUserAPITestConfig(t)
 	db, err := model.DB.DB()
 	if err != nil {
 		t.Fatal(err)
@@ -1435,7 +1441,7 @@ func assertSessionRejected(t *testing.T, handler http.Handler, cookie *http.Cook
 }
 
 func TestUpdateUserAPI(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	login := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/login", strings.NewReader(`{"username":"alice","password":"password123"}`), map[string]string{"Origin": "nogon://"})
 	cookie := responseSessionCookie(t, login)
@@ -1498,7 +1504,7 @@ func TestUpdateUserAPI(t *testing.T) {
 }
 
 func TestUpdateUserAPIRejectedChanges(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	for _, tc := range []struct {
 		body, code string
@@ -1546,7 +1552,7 @@ func TestUpdateUserAPIRejectedChanges(t *testing.T) {
 }
 
 func TestUpdateUserAPILastAdmin(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	body := `{"revision":1,"is_admin":false,"password":"replacement123","regenerate_token":true}`
 	response := testutil.ServeHTTP(t, handler, http.MethodPatch, fmt.Sprintf("/api/users/%d", admin.ID), strings.NewReader(body), map[string]string{"X-Access-Token": admin.Token, "Origin": "nogon://"})
 	var result map[string]string
@@ -1560,7 +1566,7 @@ func TestUpdateUserAPILastAdmin(t *testing.T) {
 }
 
 func TestUpdateUserAPIAuthorization(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	path := fmt.Sprintf("/api/users/%d", alice.ID)
 	body := `{"revision":1,"is_admin":true}`
@@ -1618,7 +1624,7 @@ func TestUpdateUserAPIAuthorization(t *testing.T) {
 }
 
 func TestUpdateUserAPIRequestLimits(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	path := fmt.Sprintf("/api/users/%d", admin.ID)
 	for _, id := range []string{"0", "-1", "abc", "999999", "18446744073709551616"} {
 		response := testutil.ServeHTTP(t, handler, http.MethodPatch, "/api/users/"+id, strings.NewReader(`{"revision":1,"username":"renamed"}`), map[string]string{"X-Access-Token": admin.Token, "Origin": "nogon://"})
@@ -1660,7 +1666,7 @@ func TestUpdateUserAPIRequiresUserHandling(t *testing.T) {
 }
 
 func TestUpdateUserAPIDatabaseFailure(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	if err := model.DB.Exec(`CREATE TRIGGER reject_user_update BEFORE UPDATE OF password ON users BEGIN SELECT RAISE(ABORT, 'private database error'); END`).Error; err != nil {
 		t.Fatal(err)
@@ -1680,11 +1686,11 @@ func TestUpdateUserAPIDatabaseFailure(t *testing.T) {
 }
 
 func TestRotateUserTokenAPI(t *testing.T) {
-	cfg, _, idx, admin := newUserDeletionTestServer(t)
+	cfg, admin := newUserAPITestConfig(t)
 	if err := cfg.UpdateBaseURL("http://127.0.0.1:4433/nogon"); err != nil {
 		t.Fatal(err)
 	}
-	handler := registerEndpoints(cfg, idx)
+	handler := registerEndpoints(cfg, nil)
 	alice := testutil.CreateUser(t, "alice")
 	login := testutil.ServeHTTP(t, handler, http.MethodPost, "/nogon/api/login", strings.NewReader(`{"username":"alice","password":"password123"}`), map[string]string{"Origin": "nogon://"})
 	cookie := responseSessionCookie(t, login)
@@ -1753,7 +1759,7 @@ func TestRotateUserTokenAPI(t *testing.T) {
 }
 
 func TestRotateUserTokenAPIInvalidRequest(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	path := fmt.Sprintf("/api/users/%d/token", alice.ID)
 	for _, body := range []string{
@@ -1781,7 +1787,7 @@ func TestRotateUserTokenAPIInvalidRequest(t *testing.T) {
 }
 
 func TestRotateUserTokenAPIAuthorization(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	for _, id := range []uint{admin.ID, alice.ID} {
 		for _, token := range []string{"", "invalid", alice.Token} {
@@ -1854,7 +1860,7 @@ func TestRotateUserTokenAPIAuthorization(t *testing.T) {
 }
 
 func TestRotateUserTokenAPIRequestLimits(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	for _, id := range []string{"0", "-1", "abc", "999999", "18446744073709551616"} {
 		response := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/users/"+id+"/token", strings.NewReader(`{"revision":1}`), map[string]string{"X-Access-Token": admin.Token, "Origin": "nogon://"})
 		want, code := http.StatusBadRequest, "invalid_request"
@@ -1895,7 +1901,7 @@ func TestRotateUserTokenAPIRequiresUserHandling(t *testing.T) {
 }
 
 func TestRotateUserTokenAPIDatabaseFailure(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	if err := model.DB.Exec(`CREATE TRIGGER reject_token_rotation BEFORE UPDATE OF token ON users BEGIN SELECT RAISE(ABORT, 'private database error'); END`).Error; err != nil {
 		t.Fatal(err)
@@ -1915,7 +1921,7 @@ func TestRotateUserTokenAPIDatabaseFailure(t *testing.T) {
 }
 
 func TestProfileIncludesAccountRevision(t *testing.T) {
-	_, handler, _, admin := newUserDeletionTestServer(t)
+	_, handler, admin := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	for _, user := range []*model.User{alice, admin} {
 		for revision := uint64(1); revision <= 2; revision++ {
@@ -1944,7 +1950,7 @@ func TestProfileIncludesAccountRevision(t *testing.T) {
 func TestRotateOwnUserTokenAPI(t *testing.T) {
 	for _, sessionAuth := range []bool{false, true} {
 		t.Run(fmt.Sprintf("session=%t", sessionAuth), func(t *testing.T) {
-			_, handler, _, admin := newUserDeletionTestServer(t)
+			_, handler, admin := newUserAPITestServer(t)
 			alice := testutil.CreateUser(t, "alice")
 			var cookie *http.Cookie
 			if sessionAuth {
@@ -2027,7 +2033,7 @@ func TestRemovedProfileTokenEndpoint(t *testing.T) {
 	previousFiles := staticTextFiles
 	staticTextFiles = map[string][]byte{"index.html": []byte("<html>app</html>")}
 	t.Cleanup(func() { staticTextFiles = previousFiles })
-	_, handler, _, _ := newUserDeletionTestServer(t)
+	_, handler, _ := newUserAPITestServer(t)
 	alice := testutil.CreateUser(t, "alice")
 	response := testutil.ServeHTTP(t, handler, http.MethodPost, "/api/profile/token", nil, map[string]string{"X-Access-Token": alice.Token, "Origin": "nogon://"})
 	if response.Code != http.StatusMethodNotAllowed {

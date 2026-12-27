@@ -67,10 +67,7 @@ func TestConfigurationReadAuthorization(t *testing.T) {
 			}
 			if mode == "user" {
 				user := testutil.CreateUser(t, "reader")
-				admin, err := model.CreateUser("admin", "password123", true)
-				if err != nil {
-					t.Fatal(err)
-				}
+				admin := testutil.CreateAdmin(t, "admin")
 				for _, account := range []*model.User{user, admin} {
 					callers = append(callers, caller{account.Username, map[string]string{"X-Access-Token": account.Token}, account.IsAdmin})
 					login := testutil.ServeHTTP(t, handler, http.MethodPost, "/nogon/api/login", strings.NewReader(fmt.Sprintf(`{"username":%q,"password":"password123"}`, account.Username)), map[string]string{"Origin": "nogon://"})
@@ -245,11 +242,7 @@ func newAccessSettingsTestServer(t *testing.T, mode string, serverSettings ...st
 	}
 	testutil.InitModelWithConfig(t, cfg)
 	if mode == "user" {
-		admin, err := model.CreateUser("review-owner", "password123", true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		token = admin.Token
+		token = testutil.CreateAdmin(t, "review-owner").Token
 	}
 	return cfg, startReloadTestRuntime(t, cfg), map[string]string{"Origin": "nogon://", "X-Access-Token": token, "Content-Type": "application/json"}
 }
@@ -565,9 +558,7 @@ func TestSettingsAccessOAuthVerification(t *testing.T) {
 func TestSettingsAccessProxyPasswordVerification(t *testing.T) {
 	cfg, handler, headers := newAccessSettingsTestServer(t, "user", "  proxy_auth_header: X-Remote-User\n  oauth:\n    oidc:\n      client_id: client\n      client_secret: provider-secret\n      auth_url: https://provider.example/auth\n      token_url: https://provider.example/token\n      userinfo_url: https://provider.example/userinfo\n")
 	headers["X-Remote-User"] = "review-owner"
-	if _, err := model.CreateUser("other-owner", "password123", true); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CreateAdmin(t, "other-owner")
 	login := func(username string) *http.Cookie {
 		t.Helper()
 		response := testutil.ServeHTTP(t, handler, http.MethodPost, cfg.BaseURL("/api/login"), strings.NewReader(fmt.Sprintf(`{"username":%q,"password":"password123"}`, username)), headers)
@@ -630,9 +621,7 @@ func TestSettingsAccessProxyCredentialsIgnoreSession(t *testing.T) {
 			cfg, handler, headers := newAccessSettingsTestServer(t, "user", "  proxy_auth_header: X-Remote-User\n")
 			delete(headers, "X-Access-Token")
 			headers["X-Remote-User"] = "review-owner"
-			if _, err := model.CreateUser("other-owner", "password123", false); err != nil {
-				t.Fatal(err)
-			}
+			testutil.CreateUser(t, "other-owner")
 			if username != "" {
 				login := testutil.ServeHTTP(t, handler, http.MethodPost, cfg.BaseURL("/api/login"), strings.NewReader(fmt.Sprintf(`{"username":%q,"password":"password123"}`, username)), headers)
 				if login.Code != http.StatusOK {
@@ -779,10 +768,7 @@ func TestSettingsAccessValidationRetainsRecoveryRestrictions(t *testing.T) {
 
 func TestSettingsAccessEnablingUserHandlingRequiresAdministratorLogin(t *testing.T) {
 	cfg, handler, headers := newAccessSettingsTestServer(t, "token")
-	admin, err := model.CreateUser("future-owner", "password123", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	admin := testutil.CreateAdmin(t, "future-owner")
 	login := testutil.ServeHTTP(t, handler, http.MethodPost, cfg.BaseURL("/api/login"), strings.NewReader(`{"username":"future-owner","password":"password123"}`), headers)
 	oldCookie := responseSessionCookie(t, login)
 	pending := activateReviewedSettings(t, cfg, handler, headers, `[{"path":"app.user_handling","action":"set","value":true}]`)
@@ -817,10 +803,7 @@ func TestSettingsAccessConfirmationRechecksAuthorityAfterDraining(t *testing.T) 
 	})
 	t.Cleanup(func() { Endpoints = previousEndpoints })
 	cfg, handler, headers := newAccessSettingsTestServer(t, "user")
-	backup, err := model.CreateUser("backup-owner", "password123", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	backup := testutil.CreateAdmin(t, "backup-owner")
 	pending := activateReviewedSettings(t, cfg, handler, headers, `[{"path":"app.public","action":"set","value":false}]`)
 	held := make(chan struct{})
 	go func() {
@@ -1043,10 +1026,7 @@ func TestSettingsAccessAcknowledgmentBindsWholeDraft(t *testing.T) {
 
 func TestSettingsAccessAcknowledgmentBindsActor(t *testing.T) {
 	cfg, handler, headers := newAccessSettingsTestServer(t, "user")
-	other, err := model.CreateUser("other-owner", "password123", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	other := testutil.CreateAdmin(t, "other-owner")
 	reader := testutil.CreateUser(t, "reader")
 	unchanged := assertSettingsUnchanged(t, cfg, handler, map[string]string{"X-Access-Token": other.Token})
 	revision, _ := readConfigurationState(t, handler, headers)
@@ -1259,9 +1239,7 @@ func TestSettingsAccessReviewRequiresIndependentRecoveryAdministrator(t *testing
 	if response.Code != http.StatusUnprocessableEntity || !strings.Contains(response.Body.String(), "independent local administrator") || strings.Contains(response.Body.String(), "provider-secret") {
 		t.Fatalf("missing independent recovery: %d %s", response.Code, response.Body)
 	}
-	if _, err := model.CreateUser("recovery-owner", "password123", true); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CreateAdmin(t, "recovery-owner")
 	settingsReview(t, handler, headers, revision, edits)
 	unchanged()
 }
@@ -1574,13 +1552,8 @@ func TestExtractorManagedSettingsRoundTrip(t *testing.T) {
 
 func TestSettingsDirectoryOwnership(t *testing.T) {
 	_, handler := newConfigurationTestServer(t, "user", "")
-	admin, err := model.CreateUser("settings-admin", "password123", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := model.CreateUser("file-owner", "password123", false); err != nil {
-		t.Fatal(err)
-	}
+	admin := testutil.CreateAdmin(t, "settings-admin")
+	testutil.CreateUser(t, "file-owner")
 	headers := map[string]string{"Origin": "nogon://", "X-Access-Token": admin.Token}
 	revision, _ := readConfigurationState(t, handler, headers)
 	dir := t.TempDir()
@@ -1599,9 +1572,7 @@ func TestSettingsDirectoryOwnership(t *testing.T) {
 
 func TestSettingsUserHandlingChangesValidateDirectoryOwnership(t *testing.T) {
 	current, _ := newConfigurationTestServer(t, "none", "")
-	if _, err := model.CreateUser("file-owner", "password123", false); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CreateUser(t, "file-owner")
 	directory := t.TempDir()
 	current, fields := prepareConfigurationDraft(current, []config.SettingEdit{
 		{Path: "app.user_handling", Action: "set", Value: json.RawMessage(`true`)},
@@ -2094,9 +2065,7 @@ func TestConfigurationSessionAndCSRF(t *testing.T) {
 					if mode != "none" {
 						path, body := "/api/token-login", `{"token":"private-token"}`
 						if mode == "user" {
-							if _, err := model.CreateUser("admin", "password123", true); err != nil {
-								t.Fatal(err)
-							}
+							testutil.CreateAdmin(t, "admin")
 							path, body = "/api/login", `{"username":"admin","password":"password123"}`
 						}
 						login := testutil.ServeHTTP(t, handler, http.MethodPost, "/nogon"+path, strings.NewReader(body), map[string]string{"Origin": "nogon://"})
@@ -2343,9 +2312,7 @@ func newReloadTestServer(t *testing.T, multiUser bool, indexerSettings ...string
 	}
 	testutil.InitModelWithConfig(t, cfg)
 	if multiUser {
-		if _, err := model.CreateUser("runtime-owner", "password123", true); err != nil {
-			t.Fatal(err)
-		}
+		testutil.CreateAdmin(t, "runtime-owner")
 	}
 	return cfg, startReloadTestRuntime(t, cfg), write
 }
@@ -2495,10 +2462,7 @@ func TestReloadAuthorization(t *testing.T) {
 			forbiddenTokens := []string{"", "wrong"}
 			if multiUser {
 				user := testutil.CreateUser(t, "reader")
-				admin, err := model.CreateUser("admin", "password123", true)
-				if err != nil {
-					t.Fatal(err)
-				}
+				admin := testutil.CreateAdmin(t, "admin")
 				adminToken = admin.Token
 				forbiddenTokens = append(forbiddenTokens, user.Token, "secret")
 			}

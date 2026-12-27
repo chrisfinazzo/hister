@@ -91,7 +91,7 @@ func TestExtractLimitsContent(t *testing.T) {
 	}{
 		{name: "exact.txt", content: strings.Repeat("x", 32<<20)},
 		{name: "large.txt", content: strings.Repeat("x", (32<<20)+1), tooLarge: true},
-		{name: "expanded.md", content: strings.Repeat("&", 7<<20), tooLarge: true},
+		{name: "expanded.md", content: "~~~\n" + strings.Repeat("&", 7<<20) + "\n~~~\n", tooLarge: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := New(config.PDFParser{}).Extract(context.Background(), tc.name, []byte(tc.content))

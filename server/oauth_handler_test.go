@@ -295,6 +295,12 @@ func TestOAuthReturnDestination(t *testing.T) {
 		}
 	}))
 	t.Cleanup(provider.Close)
+	cfg, handler := newOAuthTestServer(t)
+	cfg.Server.OAuth["oidc"].TokenURL = provider.URL + "/token"
+	cfg.Server.OAuth["oidc"].UserInfoURL = provider.URL + "/userinfo"
+	if _, err := model.CreateOAuthUser("alice", "oidc-alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, target, want string
 	}{
@@ -319,9 +325,6 @@ func TestOAuthReturnDestination(t *testing.T) {
 		{"control character", "/nogon/preview\r\nLocation: https://outside.example/", "/"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, handler := newOAuthTestServer(t)
-			cfg.Server.OAuth["oidc"].TokenURL = provider.URL + "/token"
-			cfg.Server.OAuth["oidc"].UserInfoURL = provider.URL + "/userinfo"
 			cookie, query := startOAuthLogin(t, handler, nil, tc.target)
 			if query.Has("return_to") {
 				t.Fatal("return destination was exposed to the OAuth provider")
