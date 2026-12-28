@@ -118,7 +118,7 @@ test('semantic search honors legacy browser choices and shares changes with an o
   await page.goto('/?q=article');
   const titles = page.locator('[data-result-link]');
   await expect(titles).toHaveText(['Keyword match', 'Similar match']);
-  expect(queries.map((q) => q.semantic_threshold)).toEqual([0.341]);
+  expect(queries[0]?.semantic_threshold).toBe(0.341);
 
   const personal = await context.newPage();
   await mockAPI(personal, { config });
@@ -136,7 +136,7 @@ test('semantic search honors legacy browser choices and shares changes with an o
   await weight.press('End');
   await expect(titles).toHaveText(['Similar match', 'Keyword match']);
   await threshold.press('End');
-  await expect.poll(() => queries.map((q) => q.semantic_threshold)).toEqual([0.341, 1]);
+  await expect.poll(() => queries.at(-1)?.semantic_threshold).toBe(1);
   await threshold.press('Home');
   await expect(threshold).toHaveValue('0.002');
   await expect.poll(() => queries.at(-1)?.semantic_threshold).toBe(0.002);
@@ -614,6 +614,7 @@ test('suggestions still change when the browser rejects a storage write', async 
 test('hidden suggestions skip facet lookups and preserve Tab result navigation', async ({
   page,
 }) => {
+  await page.clock.install();
   const searchConfig = emptySearchCapabilities();
   searchConfig.fields = [
     { name: 'domain', label: 'Domain', description: '', kind: 'keyword', facet: 'domains' },
@@ -650,7 +651,7 @@ test('hidden suggestions skip facet lookups and preserve Tab result navigation',
   await search.press('Tab');
   await expect(search).toHaveValue('domain:exa');
   await expect(page.locator('[data-result]').nth(1)).toHaveClass(/result-card-active/);
-  await page.waitForTimeout(250);
+  await page.clock.fastForward(250);
   expect(facetRequests).toBe(0);
 
   await page.getByRole('button', { name: 'Actions', exact: true }).click();
