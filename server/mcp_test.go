@@ -1150,105 +1150,149 @@ func TestMCPToolDescriptionsWarnAboutUntrustedContent(t *testing.T) {
 	}
 }
 
-func TestMCPGetReturnsMethodNotAllowedWithoutAuthentication(t *testing.T) {
+func TestMCPWireProtocol(t *testing.T) {
 	_, handler := newTokenTestServer(t, false)
-	rec := testutil.ServeHTTP(t, handler, http.MethodGet, "/mcp", nil, map[string]string{
-		"Accept": "text/event-stream",
+
+	t.Run("GET without authentication", func(t *testing.T) {
+		rec := testutil.ServeHTTP(t, handler, http.MethodGet, "/mcp", nil, map[string]string{
+			"Accept": "text/event-stream",
+		})
+
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("GET /mcp status = %d, want %d; body=%s", rec.Code, http.StatusMethodNotAllowed, rec.Body.String())
+		}
+		if got := rec.Header().Get("Allow"); got != http.MethodPost {
+			t.Fatalf("GET /mcp Allow header = %q, want %q", got, http.MethodPost)
+		}
+		if got := rec.Header().Get("Content-Type"); got == "text/html" || strings.HasPrefix(got, "text/html;") {
+			t.Fatalf("GET /mcp Content-Type = %q, must not be HTML", got)
+		}
 	})
 
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET /mcp status = %d, want %d; body=%s", rec.Code, http.StatusMethodNotAllowed, rec.Body.String())
-	}
-	if got := rec.Header().Get("Allow"); got != http.MethodPost {
-		t.Fatalf("GET /mcp Allow header = %q, want %q", got, http.MethodPost)
-	}
-	if got := rec.Header().Get("Content-Type"); got == "text/html" || strings.HasPrefix(got, "text/html;") {
-		t.Fatalf("GET /mcp Content-Type = %q, must not be HTML", got)
-	}
-}
+	t.Run("unknown method returns JSON RPC error", func(t *testing.T) {
+		rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(
+			`{"jsonrpc":"2.0","id":"request-1","method":"tools/unknown"}`,
+		), mcpTestHeaders(map[string]string{"Authorization": "Bearer secret"}))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
+		}
+		var response struct {
+			ID    json.RawMessage `json:"id"`
+			Error *mcpRPCError    `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if string(response.ID) != `"request-1"` {
+			t.Fatalf("response ID = %s, want %q", response.ID, "request-1")
+		}
+		if response.Error == nil || response.Error.Code != jsonrpc.CodeMethodNotFound {
+			t.Fatalf("error = %+v, want method not found", response.Error)
+		}
+	})
 
-func TestMCPUnknownMethodReturnsJSONRPCError(t *testing.T) {
-	_, handler := newTokenTestServer(t, false)
-	rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(
-		`{"jsonrpc":"2.0","id":"request-1","method":"tools/unknown"}`,
-	), mcpTestHeaders(map[string]string{"Authorization": "Bearer secret"}))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	var response struct {
-		ID    json.RawMessage `json:"id"`
-		Error *mcpRPCError    `json:"error"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
-		t.Fatal(err)
-	}
-	if string(response.ID) != `"request-1"` {
-		t.Fatalf("response ID = %s, want %q", response.ID, "request-1")
-	}
-	if response.Error == nil || response.Error.Code != jsonrpc.CodeMethodNotFound {
-		t.Fatalf("error = %+v, want method not found", response.Error)
-	}
-}
+	t.Run("unknown method checks protocol version", func(t *testing.T) {
+		headers := mcpTestHeaders(map[string]string{"Authorization": "Bearer secret"})
+		headers["MCP-Protocol-Version"] = "2024-11-05"
+		rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/unknown"}`,
+		), headers)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
+	})
 
-func TestMCPUnknownMethodValidatesProtocolVersion(t *testing.T) {
-	_, handler := newTokenTestServer(t, false)
-	headers := mcpTestHeaders(map[string]string{"Authorization": "Bearer secret"})
-	headers["MCP-Protocol-Version"] = "2024-11-05"
-	rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(
-		`{"jsonrpc":"2.0","id":1,"method":"tools/unknown"}`,
-	), headers)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
-	}
-}
+	t.Run("unknown notification is rejected", func(t *testing.T) {
+		rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(
+			`{"jsonrpc":"2.0","method":"notifications/unknown"}`,
+		), mcpTestHeaders(map[string]string{"Authorization": "Bearer secret"}))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
+	})
 
-func TestMCPUnknownNotificationIsRejected(t *testing.T) {
-	_, handler := newTokenTestServer(t, false)
-	rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(
-		`{"jsonrpc":"2.0","method":"notifications/unknown"}`,
-	), mcpTestHeaders(map[string]string{"Authorization": "Bearer secret"}))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
-	}
-}
+	t.Run("Goose discovery fallback", func(t *testing.T) {
+		discover := func(version string, wantCode int) []string {
+			t.Helper()
+			body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{
+				"io.modelcontextprotocol/protocolVersion":%q,
+				"io.modelcontextprotocol/clientInfo":{"name":"goose","version":"1.60.2"},
+				"io.modelcontextprotocol/clientCapabilities":{}
+			}}}`, version)
+			rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(body), mcpTestHeaders(map[string]string{
+				"Authorization":        "Bearer secret",
+				"Mcp-Method":           "server/discover",
+				"MCP-Protocol-Version": version,
+			}))
+			var reply struct {
+				ID    int `json:"id"`
+				Error struct {
+					Code int                                `json:"code"`
+					Data mcp.UnsupportedProtocolVersionData `json:"data"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+				t.Fatalf("discover %s: HTTP %d: %s", version, rec.Code, rec.Body.String())
+			}
+			if reply.ID != 1 || reply.Error.Code != wantCode {
+				t.Fatalf("discover %s: got %s, want error %d for request 1", version, rec.Body.String(), wantCode)
+			}
+			return reply.Error.Data.Supported
+		}
 
-func TestMCPDiscoveryOffersGooseFallback(t *testing.T) {
-	_, handler := newTokenTestServer(t, false)
-	discover := func(version string, wantCode int) []string {
-		t.Helper()
-		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{
-			"io.modelcontextprotocol/protocolVersion":%q,
-			"io.modelcontextprotocol/clientInfo":{"name":"goose","version":"1.60.2"},
-			"io.modelcontextprotocol/clientCapabilities":{}
-		}}}`, version)
-		rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(body), mcpTestHeaders(map[string]string{
-			"Authorization":        "Bearer secret",
-			"Mcp-Method":           "server/discover",
-			"MCP-Protocol-Version": version,
+		supported := discover("2026-07-28", mcp.CodeUnsupportedProtocolVersion)
+		if !slices.Contains(supported, "2025-11-25") {
+			t.Fatalf("discovery advertised %v, want 2025-11-25 for Goose", supported)
+		}
+		// Goose retries discovery at the shared version. Method not found tells it
+		// to switch to the initialize handshake.
+		discover("2025-11-25", jsonrpc.CodeMethodNotFound)
+	})
+
+	t.Run("initialize advertises only tools", func(t *testing.T) {
+		rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`), mcpTestHeaders(map[string]string{
+			"X-Access-Token": "secret",
 		}))
-		var reply struct {
-			ID    int `json:"id"`
-			Error struct {
-				Code int                                `json:"code"`
-				Data mcp.UnsupportedProtocolVersionData `json:"data"`
-			} `json:"error"`
+		var body struct {
+			Result struct {
+				Capabilities json.RawMessage `json:"capabilities"`
+			} `json:"result"`
+			Error *mcpRPCError `json:"error"`
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
-			t.Fatalf("discover %s: HTTP %d: %s", version, rec.Code, rec.Body.String())
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
 		}
-		if reply.ID != 1 || reply.Error.Code != wantCode {
-			t.Fatalf("discover %s: got %s, want error %d for request 1", version, rec.Body.String(), wantCode)
+		if body.Error != nil {
+			t.Fatalf("MCP error = %+v", body.Error)
 		}
-		return reply.Error.Data.Supported
-	}
+		if got := string(body.Result.Capabilities); got != `{"tools":{}}` {
+			t.Fatalf("capabilities = %s, want {\"tools\":{}}", got)
+		}
+	})
 
-	supported := discover("2026-07-28", mcp.CodeUnsupportedProtocolVersion)
-	if !slices.Contains(supported, "2025-11-25") {
-		t.Fatalf("discovery advertised %v, want 2025-11-25 for Goose", supported)
-	}
-	// Goose retries discovery at the shared version. Method not found tells it
-	// to switch to the initialize handshake.
-	discover("2025-11-25", jsonrpc.CodeMethodNotFound)
+	t.Run("tool call returns plain JSON", func(t *testing.T) {
+		// The SDK client accepts JSON and SSE, so check the wire format here.
+		rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_facets","arguments":{}}}`), mcpTestHeaders(map[string]string{
+			"Authorization": "Bearer secret",
+		}))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+			t.Fatalf("Content-Type = %q, want application/json", got)
+		}
+		var body struct {
+			ID     int             `json:"id"`
+			Result json.RawMessage `json:"result"`
+			Error  *mcpRPCError    `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode body: %v; body=%s", err, rec.Body.String())
+		}
+		if body.Error != nil || body.ID != 1 || len(body.Result) == 0 {
+			t.Fatalf("response = %s, want result for id 1", rec.Body.String())
+		}
+	})
 }
 
 func TestMCPInitializeNegotiatesProtocolVersion(t *testing.T) {
@@ -1272,55 +1316,6 @@ func TestMCPInitializeNegotiatesProtocolVersion(t *testing.T) {
 				t.Fatalf("tool = %q, want get_facets", got)
 			}
 		})
-	}
-}
-
-func TestMCPInitializeAdvertisesOnlyTools(t *testing.T) {
-	_, handler := newTokenTestServer(t, false)
-	rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`), mcpTestHeaders(map[string]string{
-		"X-Access-Token": "secret",
-	}))
-	var body struct {
-		Result struct {
-			Capabilities json.RawMessage `json:"capabilities"`
-		} `json:"result"`
-		Error *mcpRPCError `json:"error"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if body.Error != nil {
-		t.Fatalf("MCP error = %+v", body.Error)
-	}
-	if got := string(body.Result.Capabilities); got != `{"tools":{}}` {
-		t.Fatalf("capabilities = %s, want {\"tools\":{}}", got)
-	}
-}
-
-// TestMCPToolCallReturnsPlainJSON pins the tools/call wire format. The SDK
-// client accepts both JSON and SSE responses, so session-based tests would not
-// notice if the server switched to streaming.
-func TestMCPToolCallReturnsPlainJSON(t *testing.T) {
-	_, handler := newTokenTestServer(t, false)
-	rec := testutil.ServeHTTP(t, handler, http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_facets","arguments":{}}}`), mcpTestHeaders(map[string]string{
-		"Authorization": "Bearer secret",
-	}))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
-		t.Fatalf("Content-Type = %q, want application/json", got)
-	}
-	var body struct {
-		ID     int             `json:"id"`
-		Result json.RawMessage `json:"result"`
-		Error  *mcpRPCError    `json:"error"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode body: %v; body=%s", err, rec.Body.String())
-	}
-	if body.Error != nil || body.ID != 1 || len(body.Result) == 0 {
-		t.Fatalf("response = %s, want result for id 1", rec.Body.String())
 	}
 }
 

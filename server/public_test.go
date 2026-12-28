@@ -670,54 +670,31 @@ func apiDocsContain(t *testing.T, body []byte, name string) bool {
 	return false
 }
 
-func TestPublicModeAllowsDocumentedPublicRoutes(t *testing.T) {
+func TestPublicModeRouteAuthorization(t *testing.T) {
 	_, handler := newPublicTokenTestServer(t)
 	tests := []struct {
-		name   string
-		method string
-		target string
-		body   string
-		want   int
+		name    string
+		method  string
+		target  string
+		body    string
+		headers map[string]string
+		want    int
 	}{
 		{name: "api docs", method: http.MethodGet, target: "/api", want: http.StatusOK},
 		{name: "search", method: http.MethodGet, target: "/search?format=json", want: http.StatusBadRequest},
 		{name: "legacy file path", method: http.MethodGet, target: "/api/file?path=/tmp/note.txt", want: http.StatusBadRequest},
 		{name: "file", method: http.MethodGet, target: "/api/file?id=missing", want: http.StatusNotFound},
-		{name: "mcp tools list", method: http.MethodPost, target: "/mcp", body: `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, want: http.StatusOK},
+		{name: "mcp tools list", method: http.MethodPost, target: "/mcp", body: `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, headers: mcpTestHeaders(nil), want: http.StatusOK},
+		{name: "authenticated profile", method: http.MethodGet, target: "/api/profile", headers: map[string]string{"Origin": "nogon://", "X-Access-Token": "secret"}, want: http.StatusOK},
+		{name: "anonymous rule read", method: http.MethodGet, target: "/api/rules", want: http.StatusForbidden},
+		{name: "anonymous document deletion", method: http.MethodPost, target: "/api/delete", body: `{"query":"*"}`, want: http.StatusForbidden},
+		{name: "anonymous document submission", method: http.MethodPost, target: "/api/add", body: `{"url":"https://example.com"}`, want: http.StatusForbidden},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var headers map[string]string
-			if tt.target == "/mcp" {
-				headers = mcpTestHeaders(nil)
-			}
-			rec := testutil.ServeHTTP(t, handler, tt.method, tt.target, strings.NewReader(tt.body), headers)
-
+			rec := testutil.ServeHTTP(t, handler, tt.method, tt.target, strings.NewReader(tt.body), tt.headers)
 			if rec.Code != tt.want {
 				t.Fatalf("%s %s status = %d, want %d; body=%s", tt.method, tt.target, rec.Code, tt.want, rec.Body.String())
-			}
-		})
-	}
-}
-
-func TestPublicModeProtectsWriteRoutes(t *testing.T) {
-	_, handler := newPublicTokenTestServer(t)
-	tests := []struct {
-		name   string
-		method string
-		target string
-		body   string
-	}{
-		{name: "delete", method: http.MethodPost, target: "/api/delete", body: `{"query":"*"}`},
-		{name: "add", method: http.MethodPost, target: "/api/add", body: `{"url":"https://example.com"}`},
-		{name: "rules", method: http.MethodGet, target: "/api/rules"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rec := testutil.ServeHTTP(t, handler, tt.method, tt.target, strings.NewReader(tt.body), nil)
-
-			if rec.Code != http.StatusForbidden {
-				t.Fatalf("%s %s status = %d, want %d", tt.method, tt.target, rec.Code, http.StatusForbidden)
 			}
 		})
 	}
@@ -850,18 +827,6 @@ func TestDeleteDocumentCanRetryAfterHistoryCleanupFailure(t *testing.T) {
 	items, err := model.GetURLsByQuery(admin.ID, "article")
 	if err != nil || len(items) != 0 || idx.GetByDocID(doc.ID()) != nil {
 		t.Fatalf("retry did not clear the document and its history: %v, %v", items, err)
-	}
-}
-
-func TestPublicModeAllowsAuthenticatedProtectedRoutes(t *testing.T) {
-	_, handler := newPublicTokenTestServer(t)
-	rec := testutil.ServeHTTP(t, handler, http.MethodGet, "/api/profile", nil, map[string]string{
-		"Origin":         "nogon://",
-		"X-Access-Token": "secret",
-	})
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/profile status = %d, want %d", rec.Code, http.StatusOK)
 	}
 }
 

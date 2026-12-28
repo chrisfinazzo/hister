@@ -2056,16 +2056,18 @@ func TestConfigurationSecretsAndExtractorStates(t *testing.T) {
 }
 
 func TestConfigurationSessionAndCSRF(t *testing.T) {
-	for _, operation := range []string{"validate", "apply"} {
-		t.Run(operation, func(t *testing.T) {
-			for _, mode := range []string{"none", "token", "user"} {
-				t.Run(mode, func(t *testing.T) {
-					_, handler := newConfigurationTestServer(t, mode, "")
+	for _, mode := range []string{"none", "token", "user"} {
+		t.Run(mode, func(t *testing.T) {
+			_, handler := newConfigurationTestServer(t, mode, "")
+			if mode == "user" {
+				testutil.CreateAdmin(t, "admin")
+			}
+			for _, operation := range []string{"validate", "apply"} {
+				t.Run(operation, func(t *testing.T) {
 					var cookie *http.Cookie
 					if mode != "none" {
 						path, body := "/api/token-login", `{"token":"private-token"}`
 						if mode == "user" {
-							testutil.CreateAdmin(t, "admin")
 							path, body = "/api/login", `{"username":"admin","password":"password123"}`
 						}
 						login := testutil.ServeHTTP(t, handler, http.MethodPost, "/nogon"+path, strings.NewReader(body), map[string]string{"Origin": "nogon://"})
