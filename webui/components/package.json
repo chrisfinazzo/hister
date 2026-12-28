@@ -9,14 +9,14 @@
     "./colors.css": "./src/colors.css"
   },
   "devDependencies": {
-    "@lucide/svelte": "^1.94.0",
-    "bits-ui": "^2.24.1",
+    "@lucide/svelte": "^1.96.0",
+    "bits-ui": "^2.24.3",
     "clsx": "^2.1.1",
     "mode-watcher": "^1.1.0",
-    "svelte": "^5.61.1",
+    "svelte": "^5.63.0",
     "svelte-sonner": "^1.2.3",
     "tailwind-merge": "^3.7.3",
-    "tailwind-variants": "^4.1.0",
+    "tailwind-variants": "^4.2.1",
     "tw-animate-css": "^1.5.0"
   }
 }
