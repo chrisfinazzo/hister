@@ -912,26 +912,35 @@ func TestSetupReportsStorageFromOverridingEnvironment(t *testing.T) {
 }
 
 func TestSetupReportsInvalidConfigurationAndStorage(t *testing.T) {
-	for _, scenario := range []string{"invalid config", "inaccessible storage", "ambiguous storage"} {
+	for _, scenario := range []string{"invalid config", "inaccessible storage", "selected storage is a file", "ambiguous storage"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := setupTestHome(t)
 			want := "app.directory"
+			input := "\nyes\n"
 			switch scenario {
 			case "invalid config":
 				writeSetupTestFile(t, filepath.Join(dir, ".histerrc"), "server: [")
 				want = "invalid configuration YAML"
-			case "inaccessible storage":
+			case "inaccessible storage", "selected storage is a file":
 				data := filepath.Join(dir, "data-file")
 				writeSetupTestFile(t, data, "not a directory")
-				t.Setenv("NOGON_DATA_DIR", data)
+				want = "app.directory " + strconv.Quote(data) + " is not a directory"
+				if scenario == "inaccessible storage" {
+					t.Setenv("NOGON_DATA_DIR", data)
+				} else {
+					input = data + "\n\nyes\n"
+				}
 			case "ambiguous storage":
 				for _, name := range []string{"nogon", "hister"} {
 					writeSetupTestFile(t, filepath.Join(setupTestDataRoot(dir), name, "rules.json"), "{}")
 				}
 			}
-			out, err := executeSetup(t, strings.NewReader("\nyes\n"))
+			out, err := executeSetup(t, strings.NewReader(input))
 			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(out, "Save this configuration?") {
 				t.Fatalf("setup = %v, output = %q, want %q error before save", err, out, want)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "config.yml")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("setup created a configuration file: %v", err)
 			}
 			if scenario == "invalid config" && !strings.Contains(err.Error(), ".histerrc") {
 				t.Errorf("setup did not identify the invalid file: %v", err)

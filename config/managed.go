@@ -227,10 +227,14 @@ func (c *Config) DiscardManagedStaging() error {
 func (inputs *configInputs) loadManaged(directory string) error {
 	name := filepath.Join(directory, "config.web.yml")
 	info, err := os.Lstat(name)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
 	if err != nil {
+		// Windows can report a path through a regular file as missing.
+		if dirInfo, statErr := os.Stat(directory); statErr == nil && !dirInfo.IsDir() {
+			return fmt.Errorf("app.directory %q is not a directory", directory)
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return fmt.Errorf("read managed configuration %q: %w; check app.directory or NOGON_DATA_DIR", name, err)
 	}
 	if !info.Mode().IsRegular() {
