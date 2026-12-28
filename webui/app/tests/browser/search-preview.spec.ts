@@ -763,15 +763,17 @@ test('local file result titles open fullscreen previews with a download action',
     url: 'file:///home/me/notes.txt',
     title: 'Local notes',
   };
+  const initialSearch = Promise.withResolvers<void>();
   await page.routeWebSocket('**/search', (socket) => {
-    socket.onMessage(() =>
+    socket.onMessage(() => {
       socket.send(
         JSON.stringify({
           documents: [{ id: 'document-1', url: original, title: preview.title }, file],
           total: 2,
         }),
-      ),
-    );
+      );
+      initialSearch.resolve();
+    });
   });
   await page.route('**/api/preview?*', (route) => {
     const isFile = new URL(route.request().url()).searchParams.get('url') === file.url;
@@ -789,6 +791,8 @@ test('local file result titles open fullscreen previews with a download action',
   page.on('download', (download) => downloads.push(download.suggestedFilename()));
 
   await page.goto('/?q=notes');
+  // The first navigation on a cold Vite server can outlast the locator timeout.
+  await initialSearch.promise;
   const rows = page.locator('[data-result]');
   await expect(rows).toHaveCount(2);
   await expect(
