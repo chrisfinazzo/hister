@@ -145,7 +145,7 @@
       class="min-h-0 flex-1 overflow-y-auto py-2"
     >
       {#each suggestions as suggestion, index (suggestion.id)}
-        {@const Icon = suggestionIcons[suggestion.kind]}
+        {const Icon = $derived(suggestionIcons[suggestion.kind])}
         {#if index === 0 || suggestions[index - 1].group !== suggestion.group}
           <div
             class="font-space text-text-brand-muted px-3 pt-2 pb-1 text-[10px] font-bold tracking-[1.5px] uppercase first:pt-0"

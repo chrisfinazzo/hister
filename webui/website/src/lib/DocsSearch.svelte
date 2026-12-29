@@ -200,7 +200,7 @@
 
 <svelte:window onkeydown={handleShortcut} onclick={handleWindowClick} />
 
-<div bind:this={root} class:dark={tone === 'dark'} class="docs-search relative w-full">
+<div bind:this={root} class={['docs-search relative w-full', tone === 'dark' && 'dark']}>
   <div class="search-shell border-brutal-border border-[3px] p-3 sm:p-4">
     <div class="mb-2.5 flex items-center justify-between gap-4">
       <label

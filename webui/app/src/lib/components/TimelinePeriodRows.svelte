@@ -23,8 +23,8 @@
 </script>
 
 {#each buckets as bucket, i (bucket.key)}
-  {@const isExpanded = expandedPeriods.has(bucket.key)}
-  {@const color = getGroupColor(i + colorOffset)}
+  {const isExpanded = $derived(expandedPeriods.has(bucket.key))}
+  {const color = $derived(getGroupColor(i + colorOffset))}
   <Button
     variant="ghost"
     class="hover:border-border-brand hover:bg-muted-surface text-text-brand-secondary ml-4 flex h-auto w-[calc(100%-1rem)] cursor-pointer items-center justify-start gap-2 rounded-none border-[2px] border-transparent px-3 py-2"
@@ -54,7 +54,7 @@
       </p>
     {:else}
       {#each periodDays.get(bucket.key) ?? [] as day (day.key)}
-        {@const isActive = activeKey === day.key}
+        {const isActive = $derived(activeKey === day.key)}
         <Button
           variant="ghost"
           class="ml-8 flex h-auto w-[calc(100%-2rem)] cursor-pointer items-center justify-start gap-2 rounded-none border-[2px] px-3 py-1.5 shadow-[2px_2px_0_transparent] hover:shadow-[2px_2px_0_var(--brutal-shadow)] {isActive
@@ -70,7 +70,7 @@
               ? 'background-color: white;'
               : `background-color: ${getColorVar(color)};`}
           ></span>
-          <span class="font-inter text-xs" class:font-semibold={isActive}>
+          <span class={['font-inter text-xs', isActive && 'font-semibold']}>
             {timelineBucketLabel(day, 'day')}
           </span>
           <Badge

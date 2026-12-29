@@ -54,7 +54,7 @@
               <div
                 class="border-brutal-border flex h-10 w-10 items-center justify-center border-[2px] bg-[var(--proof-color)]"
               >
-                <svelte:component this={point.icon} size={18} />
+                <point.icon size={18} />
               </div>
               <div>
                 <h3 class="font-space text-sm font-black text-[var(--text-primary)] uppercase">

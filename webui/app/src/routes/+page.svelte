@@ -1123,13 +1123,16 @@
     querySuggestionKeyboardActive = false;
   });
 
-  function measureSnippet(node: HTMLElement, result: { state: ResultState; text: string }) {
+  function measureSnippet(
+    node: HTMLElement,
+    getResult: () => { state: ResultState; text: string },
+  ) {
     let active = true;
     let frame = 0;
     function measure() {
       if (!active) return;
       const lineHeight = parseFloat(getComputedStyle(node).lineHeight);
-      result.state.snippetOverflows = node.scrollHeight > lineHeight * 3 + 1;
+      getResult().state.snippetOverflows = node.scrollHeight > lineHeight * 3 + 1;
     }
     function scheduleMeasure() {
       if (!active) return;
@@ -1139,16 +1142,15 @@
     const observer = new ResizeObserver(scheduleMeasure);
     observer.observe(node);
     document.fonts.ready.then(scheduleMeasure);
-    return {
-      update(next: typeof result) {
-        result = next;
-        tick().then(scheduleMeasure);
-      },
-      destroy() {
-        active = false;
-        cancelAnimationFrame(frame);
-        observer.disconnect();
-      },
+    $effect(() => {
+      // Reusing a row can change its text without changing its size.
+      getResult();
+      scheduleMeasure();
+    });
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
     };
   }
 
@@ -1970,7 +1972,7 @@
   label: string,
   searchQuery: string | null,
 )}
-  {@const formatted = count.toLocaleString()}
+  {const formatted = $derived(count.toLocaleString())}
   <a
     {href}
     class="home-stat group hover:no-underline {colorClass}"
@@ -2147,11 +2149,13 @@
             </span>
             <div class="flex min-w-0 flex-wrap items-center justify-end gap-1">
               {#if showFiltersButton}
-                {@const filterButtonClass = `font-inter min-h-10 gap-1 px-2 text-xs has-[>svg]:px-2 ${
-                  filtersOpen || activeFilterCount > 0
-                    ? 'text-nogon-indigo'
-                    : 'text-text-brand-muted hover:text-nogon-indigo'
-                }`}
+                {const filterButtonClass = $derived(
+                  `font-inter min-h-10 gap-1 px-2 text-xs has-[>svg]:px-2 ${
+                    filtersOpen || activeFilterCount > 0
+                      ? 'text-nogon-indigo'
+                      : 'text-text-brand-muted hover:text-nogon-indigo'
+                  }`,
+                )}
                 {#snippet filterButtonLabel()}
                   <Filter class="size-3" />
                   Filters
@@ -2170,7 +2174,7 @@
                       activeFilters: Set<string>,
                       showSeparator: boolean,
                     )}
-                      {@const Icon = facetIcons[facet.icon ?? ''] ?? Filter}
+                      {const Icon = $derived(facetIcons[facet.icon ?? ''] ?? Filter)}
                       {#if showSeparator}
                         <Separator class="bg-border-brand-muted" />
                       {/if}
@@ -2264,7 +2268,9 @@
                       </details>
                     {/snippet}
                     {#if dateFacetDefinition}
-                      {@const DateIcon = facetIcons[dateFacetDefinition.icon ?? ''] ?? Filter}
+                      {const DateIcon = $derived(
+                        facetIcons[dateFacetDefinition.icon ?? ''] ?? Filter,
+                      )}
                       {#if visibleTermFacets.length > 0}
                         <Separator class="bg-border-brand-muted" />
                       {/if}
@@ -2604,8 +2610,10 @@
             class="results-scroll min-h-0 min-w-0 flex-1 overflow-hidden"
           >
             <div
-              class="results-list w-full max-w-[70em] space-y-3 overflow-x-hidden px-3 py-2 md:px-6"
-              class:results-list-panel={showPreviewPanel}
+              class={[
+                'results-list w-full max-w-[70em] space-y-3 overflow-x-hidden px-3 py-2 md:px-6',
+                showPreviewPanel && 'results-list-panel',
+              ]}
               aria-busy={isSearchLoading}
             >
               {#if deleteError}
@@ -2651,23 +2659,29 @@
 
                 {#if displayResults.length > 0}
                   {#each displayResults as r, i}
-                    {@const state = getResultState(r)}
-                    {@const snippetExpanded = state.snippetExpanded ?? appliedSnippetDefault}
-                    {@const updated = r.updated ?? r.added}
+                    {const state = $derived(getResultState(r))}
+                    {const snippetExpanded = $derived(
+                      state.snippetExpanded ?? appliedSnippetDefault,
+                    )}
+                    {const updated = $derived(r.updated ?? r.added)}
                     <article
                       data-result
-                      class="result-card grid w-full scroll-my-[6em] grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 transition-colors duration-150"
-                      class:result-card-active={i === highlightIdx}
+                      class={[
+                        'result-card grid w-full scroll-my-[6em] grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 transition-colors duration-150',
+                        i === highlightIdx && 'result-card-active',
+                      ]}
                     >
                       <div class="min-w-0 space-y-0.5">
                         <div class="flex min-w-0 items-start gap-1.5">
                           <a
                             data-result-link={r.url}
                             href={fileResultUrl(r.url, r.id, r.title || '*title*')}
-                            class="result-title font-outfit line-clamp-3 min-w-0 flex-1 text-xl leading-tight font-semibold hover:underline md:text-2xl"
+                            class={[
+                              'result-title font-outfit line-clamp-3 min-w-0 flex-1 text-xl leading-tight font-semibold hover:underline md:text-2xl',
+                              !resultLinks.target && 'cursor-progress',
+                            ]}
                             title={r.title || '*title*'}
                             aria-busy={!resultLinks.target}
-                            class:cursor-progress={!resultLinks.target}
                             target={resultLinks.target}
                             rel="noopener"
                             onclick={(e) =>
@@ -2759,7 +2773,7 @@
                             {/if}
                           </div>
                           {#if state.displayLabel}
-                            {@const label = state.displayLabel}
+                            {const label = $derived(state.displayLabel)}
                             <div
                               class="result-secondary-meta flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
                             >
@@ -2787,9 +2801,12 @@
                         >
                           <p
                             id={`result-snippet-${i}`}
-                            use:measureSnippet={{ state, text: r.text }}
-                            class="result-snippet font-inter text-text-brand-secondary text-sm leading-[1.45] md:text-base"
-                            class:line-clamp-3={!snippetExpanded}
+                            {@attach (node) =>
+                              measureSnippet(node, () => ({ state, text: r.text }))}
+                            class={[
+                              'result-snippet font-inter text-text-brand-secondary text-sm leading-[1.45] md:text-base',
+                              !snippetExpanded && 'line-clamp-3',
+                            ]}
                           >
                             {@html r.text}
                           </p>
@@ -3040,7 +3057,9 @@
     </div>
 
     {#snippet homeQuery(search: string, classes: string)}
-      {@const field = config.search.fields.find(({ name }) => search.startsWith(name + ':'))}
+      {const field = $derived(
+        config.search.fields.find(({ name }) => search.startsWith(name + ':')),
+      )}
       <button
         type="button"
         class="flex min-h-8 min-w-0 cursor-pointer items-center text-left text-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11 {classes}"

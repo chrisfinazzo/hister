@@ -240,8 +240,8 @@
             </span>
             <ul class="m-0 flex list-none flex-col gap-1 p-0">
               {#each allTags as tag}
-                {@const count = tagCount(tag)}
-                {@const active = selectedTags.includes(tag)}
+                {const count = $derived(tagCount(tag))}
+                {const active = $derived(selectedTags.includes(tag))}
                 <li>
                   <button
                     onclick={() => toggleTag(tag)}
@@ -275,8 +275,8 @@
             </span>
             <ul class="m-0 flex list-none flex-col gap-1 p-0">
               {#each allLicenses as license}
-                {@const count = licenseCount(license)}
-                {@const active = selectedLicense === license}
+                {const count = $derived(licenseCount(license))}
+                {const active = $derived(selectedLicense === license)}
                 <li>
                   <button
                     onclick={() => (selectedLicense = active ? '' : license)}
@@ -310,8 +310,8 @@
             </span>
             <ul class="m-0 flex list-none flex-col gap-1 p-0">
               {#each allAuthors as author}
-                {@const count = authorCount(author)}
-                {@const active = selectedAuthor === author}
+                {const count = $derived(authorCount(author))}
+                {const active = $derived(selectedAuthor === author)}
                 <li>
                   <button
                     onclick={() => (selectedAuthor = active ? '' : author)}
@@ -538,7 +538,7 @@
   >
     <div
       id="submit-dataset-dialog"
-      use:focusTrap={{ onEscape: closeSubmitModal }}
+      {@attach (node) => focusTrap(node, closeSubmitModal)}
       role="dialog"
       aria-modal="true"
       aria-labelledby="submit-modal-title"

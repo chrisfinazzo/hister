@@ -722,8 +722,10 @@
             onclick={showAll}
           >
             <span
-              class="font-inter text-sm font-semibold"
-              class:text-text-brand-secondary={!!activeTimelineKey}
+              class={[
+                'font-inter text-sm font-semibold',
+                !!activeTimelineKey && 'text-text-brand-secondary',
+              ]}
             >
               Show All
             </span>
@@ -740,8 +742,8 @@
           <Separator class="bg-border-brand-muted h-[2px]" />
 
           {#each timelineData.days as bucket, i (bucket.key)}
-            {@const color = getGroupColor(i)}
-            {@const isActive = activeTimelineKey === bucket.key}
+            {const color = $derived(getGroupColor(i))}
+            {const isActive = $derived(activeTimelineKey === bucket.key)}
             <Button
               variant="ghost"
               class="flex h-auto w-full cursor-pointer items-center justify-start gap-2 rounded-none border-[2px] px-3 py-2 shadow-[2px_2px_0_transparent] hover:shadow-[2px_2px_0_var(--brutal-shadow)] {isActive
@@ -758,10 +760,12 @@
                   : `background-color: ${getColorVar(color)};`}
               ></span>
               <span
-                class="font-inter truncate text-sm"
-                class:font-semibold={isActive}
-                class:font-medium={!isActive}
-                class:text-text-brand-secondary={!isActive}
+                class={[
+                  'font-inter truncate text-sm',
+                  isActive && 'font-semibold',
+                  !isActive && 'font-medium',
+                  !isActive && 'text-text-brand-secondary',
+                ]}
               >
                 {timelineBucketLabel(bucket, 'day')}
               </span>
@@ -830,8 +834,8 @@
             All ({timelineTotalCount.toLocaleString()})
           </Button>
           {#each timelineData.days.filter((bucket) => bucket.count > 0) as bucket, i (bucket.key)}
-            {@const color = getGroupColor(i)}
-            {@const isActive = activeTimelineKey === bucket.key}
+            {const color = $derived(getGroupColor(i))}
+            {const isActive = $derived(activeTimelineKey === bucket.key)}
             <Button
               variant="ghost"
               size="sm"
@@ -880,7 +884,7 @@
               <StatusMessage message="No entries in this period" type="empty" />
             {/if}
             {#each groups as group (group.key)}
-              {@const color = getGlobalGroupColor(group.key)}
+              {const color = $derived(getGlobalGroupColor(group.key))}
               <section id="group-{encodeURIComponent(group.key)}" class="history-group">
                 <div class="history-group-header" style="--history-color: {getColorVar(color)};">
                   <div class="min-w-0">
@@ -898,13 +902,15 @@
 
                 <div class="history-stack">
                   {#each group.items as item, ii (item)}
-                    {@const itemColor = color}
-                    {@const flatIdx = group.offset + ii}
-                    {@const timestamp = itemTimestamp(item)}
+                    {const itemColor = $derived(color)}
+                    {const flatIdx = $derived(group.offset + ii)}
+                    {const timestamp = $derived(itemTimestamp(item))}
                     <article
                       data-result
-                      class="history-row flex flex-wrap items-start gap-3 px-3 py-3 transition-all duration-150 md:flex-nowrap md:px-4"
-                      class:history-row-active={flatIdx === highlightIdx}
+                      class={[
+                        'history-row flex flex-wrap items-start gap-3 px-3 py-3 transition-all duration-150 md:flex-nowrap md:px-4',
+                        flatIdx === highlightIdx && 'history-row-active',
+                      ]}
                       style="--history-color: {getColorVar(itemColor)};"
                     >
                       <ResultFavicon
@@ -916,10 +922,12 @@
                         <a
                           data-result-link={item.url}
                           href={historyResultUrl(item)}
-                          class="history-title font-outfit text-nogon-cyan line-clamp-2 text-base font-bold no-underline hover:underline md:text-lg"
+                          class={[
+                            'history-title font-outfit text-nogon-cyan line-clamp-2 text-base font-bold no-underline hover:underline md:text-lg',
+                            !resultLinks.target && 'cursor-progress',
+                          ]}
                           title={item.title || item.url}
                           aria-busy={!resultLinks.target}
-                          class:cursor-progress={!resultLinks.target}
                           target={resultLinks.target}
                           rel="noopener"
                           onclick={(e) => resultLinks.follow(e, () => (highlightIdx = flatIdx))}

@@ -14,10 +14,6 @@ function getFocusableElements(node: HTMLElement): HTMLElement[] {
   );
 }
 
-interface FocusTrapOptions {
-  onEscape?: () => void;
-}
-
 function trapTabKey(node: HTMLElement, event: KeyboardEvent) {
   const focusableElements = getFocusableElements(node);
   if (focusableElements.length === 0) {
@@ -38,8 +34,7 @@ function trapTabKey(node: HTMLElement, event: KeyboardEvent) {
   (event.shiftKey ? last : first).focus();
 }
 
-export function focusTrap(node: HTMLElement, options: FocusTrapOptions = {}) {
-  let currentOptions = options;
+export function focusTrap(node: HTMLElement, onEscape: () => void) {
   const previousFocus =
     document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const focusFrame = requestAnimationFrame(() => {
@@ -48,10 +43,10 @@ export function focusTrap(node: HTMLElement, options: FocusTrapOptions = {}) {
   });
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape' && currentOptions.onEscape) {
+    if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      currentOptions.onEscape();
+      onEscape();
       return;
     }
 
@@ -60,14 +55,9 @@ export function focusTrap(node: HTMLElement, options: FocusTrapOptions = {}) {
 
   node.addEventListener('keydown', handleKeydown);
 
-  return {
-    update(nextOptions: FocusTrapOptions) {
-      currentOptions = nextOptions;
-    },
-    destroy() {
-      cancelAnimationFrame(focusFrame);
-      node.removeEventListener('keydown', handleKeydown);
-      if (previousFocus?.isConnected) previousFocus.focus();
-    },
+  return () => {
+    cancelAnimationFrame(focusFrame);
+    node.removeEventListener('keydown', handleKeydown);
+    if (previousFocus?.isConnected) previousFocus.focus();
   };
 }

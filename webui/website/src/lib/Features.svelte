@@ -108,7 +108,7 @@
             <div
               class="border-brutal-border flex h-14 w-14 shrink-0 items-center justify-center border-[3px] bg-[var(--feature-color)]"
             >
-              <svelte:component this={group.icon} size={26} strokeWidth={2.2} />
+              <group.icon size={26} strokeWidth={2.2} />
             </div>
             <h3
               class="font-space text-2xl leading-tight font-black tracking-[-0.02em] text-[var(--text-primary)] uppercase"

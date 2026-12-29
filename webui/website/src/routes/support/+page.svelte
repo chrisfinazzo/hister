@@ -184,7 +184,7 @@
 
         <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
           {#each cryptoWallets as wallet}
-            {@const WalletIcon = wallet.icon}
+            {const WalletIcon = $derived(wallet.icon)}
             <div class="border-brutal-border flex min-w-0 flex-col gap-4 border-[3px] p-5">
               <div class="flex items-center gap-3">
                 <div class="border-brutal-border {wallet.color} border-[3px] p-2.5">
@@ -280,7 +280,7 @@
 
     <div class="flex flex-col gap-6">
       {#each futurePlans as plan, i}
-        {@const PlanIcon = plan.icon}
+        {const PlanIcon = $derived(plan.icon)}
         <div
           class="border-brutal-border grid grid-cols-1 overflow-hidden border-[3px] md:grid-cols-[auto_1fr]"
         >

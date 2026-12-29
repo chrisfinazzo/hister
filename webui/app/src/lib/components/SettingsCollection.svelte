@@ -184,7 +184,7 @@
     <fieldset
       aria-label={`${field.label} ${index + 1}`}
       class="border-nogon-indigo/40 min-w-0 space-y-4 border p-4"
-      use:focusEditor
+      {@attach focusEditor}
     >
       <legend class="px-1 text-sm font-medium">
         {current.index === null ? 'New' : 'Edit'}
@@ -245,9 +245,11 @@
 {/snippet}
 
 {#snippet itemSummary(name: string, item: unknown, index: number)}
-  {@const text = summary(name, item, index)}
-  {@const changed = !activeEntries.some(
-    ([key, active]) => key === name && JSON.stringify(active) === JSON.stringify(item),
+  {const text = $derived(summary(name, item, index))}
+  {const changed = $derived(
+    !activeEntries.some(
+      ([key, active]) => key === name && JSON.stringify(active) === JSON.stringify(item),
+    ),
   )}
   <fieldset
     aria-label={`${field.label} ${index + 1}`}

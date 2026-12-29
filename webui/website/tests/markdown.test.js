@@ -110,3 +110,16 @@ test('the table exception does not hide unrelated accessibility warnings', async
     2,
   );
 });
+
+for (const component of ['ConfigReference', 'DocsSearch', 'ImageLightbox']) {
+  test(`${component} compiles without Svelte deprecations`, () => {
+    const filename = resolve('src/lib', `${component}.svelte`);
+    const { warnings } = compile(readFileSync(filename, 'utf8'), { filename });
+    assert.deepEqual(
+      warnings
+        .filter((warning) => warning.code.endsWith('_deprecated'))
+        .map(({ code, message }) => ({ code, message })),
+      [],
+    );
+  });
+}

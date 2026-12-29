@@ -22,8 +22,8 @@
 </script>
 
 {#each buckets as bucket, i (bucket.key)}
-  {@const color = getGroupColor(i + colorOffset)}
-  {@const isExpanded = expandedPeriods.has(bucket.key)}
+  {const color = $derived(getGroupColor(i + colorOffset))}
+  {const isExpanded = $derived(expandedPeriods.has(bucket.key))}
   <Button
     variant="ghost"
     size="sm"
@@ -43,7 +43,7 @@
       </span>
     {:else}
       {#each periodDays.get(bucket.key) ?? [] as day (day.key)}
-        {@const isActive = activeKey === day.key}
+        {const isActive = $derived(activeKey === day.key)}
         <Button
           variant="ghost"
           size="sm"

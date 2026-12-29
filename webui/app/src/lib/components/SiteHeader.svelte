@@ -90,7 +90,7 @@
   <nav class="flex items-center justify-self-center" aria-label="Primary">
     {#if showWriteNav}
       {#each navItems as item (item.href)}
-        {@const active = page.url.pathname === new URL(item.href, page.url.href).pathname}
+        {const active = $derived(page.url.pathname === new URL(item.href, page.url.href).pathname)}
         <a
           class="{navLink} {active
             ? 'is-active text-text-brand font-bold'
@@ -128,7 +128,7 @@
         class="border-brutal-border bg-card-surface w-64 rounded-none border-[3px] p-2 shadow-[4px_4px_0_var(--brutal-shadow)]"
       >
         {#if showWriteNav}
-          {@const active = page.route.id === `/${addMenuItem.href}`}
+          {const active = $derived(page.route.id === `/${addMenuItem.href}`)}
           <DropdownMenu.Item
             class="primary-menu-item font-space cursor-pointer rounded-none border-l-4 px-3 py-2.5 text-sm font-extrabold tracking-widest uppercase {active
               ? 'is-active text-text-brand'
@@ -145,7 +145,7 @@
         {/if}
 
         {#each menuItems as item (item.href)}
-          {@const active = !item.external && page.route.id === `/${item.href}`}
+          {const active = $derived(!item.external && page.route.id === `/${item.href}`)}
           <DropdownMenu.Item
             class="secondary-menu-item {menuItem} {active ? 'is-active text-text-brand' : ''}"
             style="--menu-color: {item.color};"

@@ -38,7 +38,7 @@
   )}
 >
   {#if icon}
-    {@const Icon = icon}
+    {const Icon = $derived(icon)}
     <div class={cn(iconBg, 'flex h-12 w-12 items-center justify-center', horizontal && 'shrink-0')}>
       <Icon size={iconSize} class={iconColor} />
     </div>

@@ -19,7 +19,7 @@
 
 <div class="mb-7 flex flex-col gap-4">
   {#each items as item (item.name)}
-    {@const optionScopes = item.scopes ?? scopes}
+    {const optionScopes = $derived(item.scopes ?? scopes)}
     <Card.Root
       aria-labelledby="config-option-{item.name}"
       color="nogon-indigo"

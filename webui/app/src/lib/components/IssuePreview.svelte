@@ -23,8 +23,8 @@
 </script>
 
 {#snippet attribution(comment: IssueComment)}
-  {@const authorURL = issueLink(comment.authorURL)}
-  {@const permalink = issueLink(comment.url)}
+  {const authorURL = $derived(issueLink(comment.authorURL))}
+  {const permalink = $derived(issueLink(comment.url))}
   <div
     class="not-prose text-text-brand-muted flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs"
   >

@@ -71,7 +71,7 @@
                 <div
                   class="border-brutal-border mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center border-[2px] bg-[var(--result-accent)] text-white"
                 >
-                  <svelte:component this={result.icon} size={15} />
+                  <result.icon size={15} />
                 </div>
                 <div class="min-w-0">
                   <p

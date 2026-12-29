@@ -297,7 +297,7 @@
 {:else if schema.type === 'object'}
   <div class="w-full min-w-0 space-y-3">
     {#each schema.properties as property (property.name)}
-      {@const memberID = `${id}-${property.name}`}
+      {const memberID = $derived(`${id}-${property.name}`)}
       <div class="min-w-0 space-y-1">
         <div class="flex flex-wrap items-baseline gap-x-2">
           <label for={memberID} class="text-sm font-medium">{property.label}</label>

@@ -72,7 +72,7 @@
 
     <div class="mt-12 grid items-stretch gap-0 lg:mt-16 lg:grid-cols-[1fr_auto_1fr_auto_1fr]">
       {#each steps as step, i}
-        {@const StepIcon = step.icon}
+        {const StepIcon = $derived(step.icon)}
         <article
           class="step-card border-brutal-border bg-brutal-card relative flex min-h-[410px] flex-col border-[3px] p-6 shadow-[7px_7px_0_var(--brutal-shadow)] md:p-8"
           style="--step-accent: {step.color}"
@@ -95,7 +95,7 @@
 
           <div class="mt-auto grid grid-cols-2 gap-2 pt-8">
             {#each step.items as item}
-              {@const ItemIcon = item.icon}
+              {const ItemIcon = $derived(item.icon)}
               <div
                 class="border-brutal-border flex flex-col items-center border-[2px] bg-white p-4 text-center"
               >

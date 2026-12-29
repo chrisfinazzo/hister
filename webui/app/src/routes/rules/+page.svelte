@@ -1,10 +1,5 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import type { Action } from 'svelte/action';
-
-  const focusInput: Action<HTMLElement> = (node) => {
-    (node.querySelector('input') as HTMLInputElement | null)?.focus();
-  };
   import { fetchConfig, apiFetch, getUserId } from '#lib/api.js';
   import { redirectToAuth } from '#lib/auth-navigation.js';
   import BulkRulesDialog from '#lib/components/BulkRulesDialog.svelte';
@@ -43,6 +38,10 @@
   import * as Alert from '@nogon/components/ui/alert';
   import AlertCircle from '@lucide/svelte/icons/circle-alert';
   import CheckCircle from '@lucide/svelte/icons/circle-check';
+
+  function focusInput(node: HTMLElement) {
+    node.querySelector('input')?.focus();
+  }
 
   interface RuleRow {
     pattern: string;
@@ -593,7 +592,7 @@
     {#if open}
       <Table.Row class="bg-muted-surface border-brutal-border border-b-[3px]">
         <Table.Head colspan={3} class="h-auto px-2 py-2 md:px-5">
-          <div use:focusInput>
+          <div {@attach focusInput}>
             <Input
               type="text"
               variant="brutal"

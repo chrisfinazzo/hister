@@ -77,7 +77,7 @@
             <div
               class="flex h-11 w-11 items-center justify-center border-[2px] border-white/40 bg-[var(--principle-color)] text-[var(--text-primary)]"
             >
-              <svelte:component this={principle.icon} size={21} strokeWidth={2.3} />
+              <principle.icon size={21} strokeWidth={2.3} />
             </div>
             <h3 class="font-space mt-7 text-xl font-black tracking-[0.4px] uppercase">
               {principle.title}
@@ -108,7 +108,7 @@
                 ? 'text-[var(--text-primary)]'
                 : 'text-white'}"
             >
-              <svelte:component this={stage.icon} size={22} />
+              <stage.icon size={22} />
             </div>
             <div>
               <h3 class="font-space text-sm font-black tracking-[1px] uppercase">{stage.label}</h3>

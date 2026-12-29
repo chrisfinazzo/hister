@@ -13,8 +13,8 @@
   const firefoxExtensionURL = 'https://addons.mozilla.org/en-US/firefox/addon/nogon/';
   const safariSetupURL = '/docs/browser-extension#safari';
 
-  let extensionDownloadURL = chromeExtensionURL;
-  $: isSafari = extensionDownloadURL === safariSetupURL;
+  let extensionDownloadURL = $state(chromeExtensionURL);
+  const isSafari = $derived(extensionDownloadURL === safariSetupURL);
 
   onMount(() => {
     const userAgent = navigator.userAgent;
@@ -115,7 +115,7 @@
         <div
           class="border-brutal-border flex h-10 w-10 shrink-0 items-center justify-center border-[2px] {item.iconClass}"
         >
-          <svelte:component this={item.icon} size={19} strokeWidth={2.4} />
+          <item.icon size={19} strokeWidth={2.4} />
         </div>
         <div>
           <h2

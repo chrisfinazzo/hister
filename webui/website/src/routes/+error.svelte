@@ -109,7 +109,7 @@
 <nav aria-label="Helpful pages" class="bg-brutal-card border-brutal-border border-b-[3px]">
   <ul class="mx-auto grid max-w-6xl list-none p-0 md:grid-cols-3">
     {#each destinations as destination, index}
-      {@const Icon = destination.icon}
+      {const Icon = $derived(destination.icon)}
       <li
         class="border-brutal-border {index < destinations.length - 1
           ? 'border-b-[3px] md:border-r-[3px] md:border-b-0'

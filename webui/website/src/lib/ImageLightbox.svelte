@@ -86,7 +86,7 @@
     }}
   >
     <div
-      use:focusTrap={{ onEscape: close }}
+      {@attach (node) => focusTrap(node, close)}
       role="dialog"
       aria-modal="true"
       aria-label="Image preview"

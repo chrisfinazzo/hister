@@ -211,8 +211,7 @@
         {#if importMessage}
           <p
             role={importError ? 'alert' : 'status'}
-            class="text-sm"
-            class:text-nogon-rose={importError}
+            class={['text-sm', importError && 'text-nogon-rose']}
           >
             {importMessage}
           </p>

@@ -240,7 +240,7 @@
               <dl class="grid min-w-0 gap-x-8 gap-y-4 p-4 sm:grid-cols-2">
                 {#each directories.properties as property (property.name)}
                   {#if property.name !== 'path'}
-                    {@const member = directory[property.name]}
+                    {const member = $derived(directory[property.name])}
                     <div class="min-w-0 space-y-1">
                       <dt class="text-text-brand-muted text-xs">{property.label}</dt>
                       <dd class="text-text-brand min-w-0 text-sm [overflow-wrap:anywhere]">
@@ -260,7 +260,7 @@
                             {directoryEmptyValues[property.name] ?? 'None'}
                           </span>
                         {:else if property.schema.type === 'list' && Array.isArray(member)}
-                          {@const items = property.schema.items}
+                          {const items = $derived(property.schema.items)}
                           <div class="flex min-w-0 flex-wrap gap-1.5">
                             {#each member as item}
                               <Badge

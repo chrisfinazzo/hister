@@ -240,9 +240,11 @@
       Highlighting unavailable. Showing plain text.
     </p>{/if}
   <pre
-    class="border-border-brand-muted text-text-brand font-fira dark:bg-page-bg m-0 max-w-full overflow-x-auto border bg-white p-3 text-xs leading-normal"
-    class:no-wrap={wrapCodeLines() === false}
-    class:numbered
+    class={[
+      'border-border-brand-muted text-text-brand font-fira dark:bg-page-bg m-0 max-w-full overflow-x-auto border bg-white p-3 text-xs leading-normal',
+      wrapCodeLines() === false && 'no-wrap',
+      numbered && 'numbered',
+    ]}
     style:--gutter-width={`${String(lines.length).length + 2}ch`}><code
       >{#if !large && (tokens || numbered)}{#each lines as line, index}<span
             class="code-line"

@@ -28,7 +28,7 @@
     Use instance default ({preferenceValueLabel('theme', theme.defaultValue)})
   </DropdownMenu.RadioItem>
   {#each preferenceFields.theme.options as option (option.value)}
-    {@const Icon = themeIcons[option.value]}
+    {const Icon = $derived(themeIcons[option.value])}
     <DropdownMenu.RadioItem class={themeMenuItem} value={option.value} {disabled}>
       <Icon class="size-4" />
       {option.label}

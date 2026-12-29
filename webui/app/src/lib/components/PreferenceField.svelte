@@ -56,11 +56,13 @@
 </script>
 
 <label
-  class={compact
-    ? 'flex cursor-pointer items-center gap-1.5 whitespace-nowrap'
-    : 'font-inter text-text-brand-secondary flex min-h-8 cursor-pointer items-center gap-2 text-xs'}
-  class:flex-col={field.kind === 'number'}
-  class:flex-wrap={field.kind === 'choice'}
+  class={[
+    compact
+      ? 'flex cursor-pointer items-center gap-1.5 whitespace-nowrap'
+      : 'font-inter text-text-brand-secondary flex min-h-8 cursor-pointer items-center gap-2 text-xs',
+    field.kind === 'number' && 'flex-col',
+    field.kind === 'choice' && 'flex-wrap',
+  ]}
 >
   {#if field.kind === 'boolean'}
     <input
@@ -122,9 +124,11 @@
 </label>
 <p
   id={sourceId}
-  class="font-inter text-text-brand-muted text-xs"
-  class:text-balance={field.kind === 'choice'}
-  class:sr-only={compact}
+  class={[
+    'font-inter text-text-brand-muted text-xs',
+    field.kind === 'choice' && 'text-balance',
+    compact && 'sr-only',
+  ]}
 >
   {preference.overridden ? 'Your choice. Instance default' : 'Using instance default'} ({defaultLabel})
   {#if 'description' in field}{field.description}{/if}

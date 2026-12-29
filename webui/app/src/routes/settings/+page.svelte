@@ -184,7 +184,7 @@
 
 {#snippet requirements(condition: SettingCondition, ancestors: string[])}
   {#each condition.any_of as path, index}
-    {@const prerequisite = settings?.fields.find((field) => field.path === path)}
+    {const prerequisite = $derived(settings?.fields.find((field) => field.path === path))}
     {#if index > 0}
       or
     {/if}
@@ -266,9 +266,11 @@
               class="border-border-brand-muted bg-card-surface mt-1 max-h-[30dvh] overflow-y-auto overscroll-contain border text-sm"
             >
               {#each matches as match (match.path)}
-                {@const field = match.field}
-                {@const requirement = [match.availableWhen, field.available_when].find(
-                  (condition) => !workflow.draft.isAvailable(condition),
+                {const field = $derived(match.field)}
+                {const requirement = $derived(
+                  [match.availableWhen, field.available_when].find(
+                    (condition) => !workflow.draft.isAvailable(condition),
+                  ),
                 )}
                 {#snippet resultLabel()}
                   <span class="font-medium">{match.label}</span>
@@ -312,7 +314,9 @@
           {#if workflow.errors.length}
             <ul class="max-h-[25dvh] list-disc space-y-1 overflow-y-auto pl-5">
               {#each workflow.errors as error}
-                {@const field = settings?.fields.find((field) => field.path === error.path)}
+                {const field = $derived(
+                  settings?.fields.find((field) => field.path === error.path),
+                )}
                 <li>
                   {#if field && workflow.values.has(field.path)}
                     <a
@@ -345,11 +349,13 @@
           class="border-border-brand-muted flex shrink-0 gap-1 overflow-x-auto border-b px-4 py-2 md:px-6 lg:w-56 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:border-r lg:border-b-0 lg:p-3"
         >
           {#each categories as item, index}
-            {@const count = tabErrors(item).length}
-            {@const unsavedCount = settings.fields.filter(
-              (field) => field.category === item && workflow.editedPaths.has(field.path),
-            ).length}
-            {@const unsavedDescription = `Number of unsaved items: ${unsavedCount}`}
+            {const count = $derived(tabErrors(item).length)}
+            {const unsavedCount = $derived(
+              settings.fields.filter(
+                (field) => field.category === item && workflow.editedPaths.has(field.path),
+              ).length,
+            )}
+            {const unsavedDescription = $derived(`Number of unsaved items: ${unsavedCount}`)}
             <div class="relative shrink-0">
               <button
                 type="button"
@@ -490,10 +496,12 @@
                     {/if}
                     <div>
                       {#each group.fields as field (field.path)}
-                        {@const active = workflow.values.get(field.path)}
-                        {@const pending = pendingChanges.get(field.path)}
-                        {@const available = !workflow.draft.unavailable.has(field.path)}
-                        {@const pendingAvailable = !pendingSettings.unavailable.has(field.path)}
+                        {const active = $derived(workflow.values.get(field.path))}
+                        {const pending = $derived(pendingChanges.get(field.path))}
+                        {const available = $derived(!workflow.draft.unavailable.has(field.path))}
+                        {const pendingAvailable = $derived(
+                          !pendingSettings.unavailable.has(field.path),
+                        )}
                         {#if active}<SettingsField
                             {field}
                             {active}

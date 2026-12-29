@@ -920,7 +920,7 @@
           {#if meta?.videos?.length && showEmbeddedVideos}
             <div class="not-prose mb-6 space-y-4">
               {#each meta.videos as video (video.url)}
-                {@const v = video as EmbeddedVideo}
+                {const v = $derived(video as EmbeddedVideo)}
                 {#if v.type === 'iframe'}
                   <div class="relative aspect-video w-full overflow-hidden">
                     <iframe
